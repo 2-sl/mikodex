@@ -108,6 +108,8 @@ pub(super) struct DocumentRenderOptions<'a> {
     pub(super) resize_hint: Option<&'a str>,
     pub(super) hint_focus: HintFocus,
     pub(super) image_protocol: Option<ImageProtocol>,
+    pub(super) layout_cache_entries: usize,
+    pub(super) layout_cache_mib: usize,
 }
 
 const MAX_MODEL_DOCUMENTS: usize = 8;
@@ -250,6 +252,12 @@ impl Document {
         match &mut self.state {
             State::Ready { view, cells, .. } => Some((view, cells)),
             _ => None,
+        }
+    }
+
+    pub(super) fn set_layout_cache_limits(&mut self, entries: usize, memory_mib: usize) {
+        if let State::Ready { view, .. } = &mut self.state {
+            view.set_layout_cache_limits(entries, memory_mib);
         }
     }
 
@@ -466,7 +474,12 @@ impl Document {
             hint_focus,
             resize_preview,
             image_protocol,
+            layout_cache_entries,
+            layout_cache_mib,
         } = options;
+        if let State::Ready { view, .. } = &mut self.state {
+            view.set_layout_cache_limits(layout_cache_entries, layout_cache_mib);
+        }
         let buf = &mut *frame.buffer;
         let [_, area] = side_pane::tab_and_body(panel);
         ratatui::widgets::Clear.render(area, buf);

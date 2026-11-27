@@ -255,6 +255,7 @@ impl App {
         self.native_history = Default::default();
         self.cancel_pending_key_chord();
         self.transcript_view = Default::default();
+        self.apply_layout_cache_limits();
         *self.chat_widget.rendered_selection.borrow_mut() = Default::default();
         self.deferred_history_lines.clear();
         self.has_emitted_history_lines = false;
