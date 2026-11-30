@@ -2253,10 +2253,10 @@ impl App {
         &mut self,
         preference: TuiPreference,
     ) -> Result<(), String> {
-        let edit = match preference {
+        let edit = match &preference {
             TuiPreference::RenderTables(enabled) => ConfigEdit::SetPath {
                 segments: vec!["tui".into(), "rendering".into(), "tables".into()],
-                value: enabled.into(),
+                value: (*enabled).into(),
             },
             TuiPreference::LayoutCacheEntries(entries) => ConfigEdit::SetPath {
                 segments: vec![
@@ -2264,19 +2264,23 @@ impl App {
                     "rendering".into(),
                     "layout_cache_entries".into(),
                 ],
-                value: (entries.clamp(1, 1024) as i64).into(),
+                value: ((*entries).clamp(1, 1024) as i64).into(),
             },
             TuiPreference::LayoutCacheMemoryMiB(memory_mib) => ConfigEdit::SetPath {
                 segments: vec!["tui".into(), "rendering".into(), "layout_cache_mib".into()],
-                value: (memory_mib.clamp(1, 128) as i64).into(),
+                value: ((*memory_mib).clamp(1, 128) as i64).into(),
             },
             TuiPreference::AgentCommandCenterSidebar(enabled) => ConfigEdit::SetPath {
                 segments: vec!["tui".into(), "sidebar".into(), "agent_command_center".into()],
-                value: enabled.into(),
+                value: (*enabled).into(),
             },
             TuiPreference::CommandListSidebar(enabled) => ConfigEdit::SetPath {
                 segments: vec!["tui".into(), "sidebar".into(), "command_list".into()],
-                value: enabled.into(),
+                value: (*enabled).into(),
+            },
+            TuiPreference::PanelLayout(layout) => ConfigEdit::SetPath {
+                segments: vec!["tui".into(), "sidebar".into(), "layout".into()],
+                value: layout.clone().into(),
             },
         };
         ConfigEditsBuilder::for_config_path(self.local_settings.user_config_path.as_path())
@@ -2330,7 +2334,88 @@ impl App {
                     self.agents_overview_dock_resize = None;
                 }
             }
+            TuiPreference::PanelLayout(layout) => {
+                let layout = Some(layout);
+                self.local_settings.tui.sidebar.layout = layout.clone();
+                self.chat_widget.local_settings.tui.sidebar.layout = layout;
+                self.agents_overview.sidebar_focused = false;
+                self.agents_overview.command_reference_focused = false;
+                self.agents_overview_dock_drag = None;
+                self.agents_overview_dock_resize = None;
+            }
         }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod mikodex_preference_tests {
+    use crate::app_event::TuiPreference;
+
+    #[tokio::test]
+    async fn mikodex_render_sidebar_and_cache_preferences_persist_to_user_config()
+    -> anyhow::Result<()> {
+        let mut app = crate::app::test_support::make_test_app().await;
+        let original_tables = app.local_settings.tui.rendering.tables;
+
+        app.persist_tui_preference(TuiPreference::RenderTables(false))
+            .await
+            .map_err(anyhow::Error::msg)?;
+        app.persist_tui_preference(TuiPreference::LayoutCacheEntries(256))
+            .await
+            .map_err(anyhow::Error::msg)?;
+        app.persist_tui_preference(TuiPreference::LayoutCacheMemoryMiB(64))
+            .await
+            .map_err(anyhow::Error::msg)?;
+        app.persist_tui_preference(TuiPreference::AgentCommandCenterSidebar(false))
+            .await
+            .map_err(anyhow::Error::msg)?;
+        app.persist_tui_preference(TuiPreference::CommandListSidebar(false))
+            .await
+            .map_err(anyhow::Error::msg)?;
+        let layout = "v1:columns(agent-command-center,main)".to_string();
+        app.persist_tui_preference(TuiPreference::PanelLayout(layout.clone()))
+            .await
+            .map_err(anyhow::Error::msg)?;
+
+        let saved = std::fs::read_to_string(app.local_settings.user_config_path.as_path())?;
+        app.persist_tui_preference(TuiPreference::RenderTables(original_tables))
+            .await
+            .map_err(anyhow::Error::msg)?;
+        let value: toml::Value = toml::from_str(&saved)?;
+        assert_eq!(value["tui"]["rendering"]["tables"].as_bool(), Some(false));
+        assert_eq!(
+            value["tui"]["rendering"]["layout_cache_entries"].as_integer(),
+            Some(256)
+        );
+        assert_eq!(
+            value["tui"]["rendering"]["layout_cache_mib"].as_integer(),
+            Some(64)
+        );
+        assert_eq!(
+            value["tui"]["sidebar"]["agent_command_center"].as_bool(),
+            Some(false)
+        );
+        assert_eq!(
+            value["tui"]["sidebar"]["command_list"].as_bool(),
+            Some(false)
+        );
+        assert_eq!(
+            value["tui"]["sidebar"]["layout"].as_str(),
+            Some(layout.as_str())
+        );
+        assert_eq!(app.local_settings.tui.rendering.layout_cache_entries, 256);
+        assert_eq!(app.local_settings.tui.rendering.layout_cache_mib, 64);
+        assert!(!app.local_settings.tui.sidebar.agent_command_center);
+        assert!(!app.local_settings.tui.sidebar.command_list);
+        assert_eq!(
+            app.local_settings.tui.sidebar.layout.as_deref(),
+            Some(layout.as_str())
+        );
+        assert_eq!(
+            app.chat_widget.local_settings.tui.sidebar.layout.as_deref(),
+            Some(layout.as_str())
+        );
         Ok(())
     }
 }

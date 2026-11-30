@@ -305,3 +305,79 @@ fn fullscreen_image_previews_follow_layout_without_entering_text_surfaces() {
     assert_eq!(buf, text_only);
     assert!(view.image_placements().is_empty());
 }
+
+#[test]
+fn mikodex_layout_cache_honors_runtime_entry_and_byte_limits() {
+    let cells: Vec<_> = (0..3).map(|_| Arc::new(Cell::default())).collect();
+    let mut cache = LayoutCache::default();
+    cache.set_limits(/*max_entries*/ 2, /*max_layout_bytes*/ usize::MAX);
+    cache.begin_frame();
+    for cell in &cells {
+        let history = cell.clone() as Arc<dyn HistoryCell>;
+        cache.get(
+            &history,
+            /*width*/ 20,
+            CellPresentation {
+                summarized: false,
+                separated: false,
+                shares_prompt_background: false,
+                turn_tip_space: false,
+                expanded: false,
+                disclosure: false,
+                detailed: false,
+                image_protocol: None,
+            },
+            || {
+                TextLayout::new(
+                    history.transcript_hyperlink_lines(/*width*/ 20),
+                    /*width*/ 20,
+                )
+            },
+        );
+    }
+    assert_eq!(cache.entries.len(), 2);
+    cache.set_limits(/*max_entries*/ 8, /*max_layout_bytes*/ 1);
+    assert_eq!(cache.entries.len(), 1);
+}
+
+#[test]
+fn mikodex_collapsed_tool_timestamp_shares_its_disclosure_footer_row() {
+    let mut activity = vec![HyperlinkLine::from("Ran: cargo test")];
+    crate::terminal_hyperlinks::append_timestamp_to_hyperlink_lines(&mut activity, "5:01 PM");
+    let shortcut = ShortcutHint::Single(crate::key_hint::KeyBinding::new(
+        crossterm::event::KeyCode::Char('t'),
+        crossterm::event::KeyModifiers::CONTROL,
+    ));
+    let layout = activity_layout(
+        ActivityTranscriptLines {
+            activity,
+            auxiliary: Vec::new(),
+            disclosure: Some(crate::history_cell::ActivityDisclosure::OutputLines(7)),
+        },
+        /*width*/ 100,
+        /*expanded*/ false,
+        Some(shortcut),
+    );
+    let area = Rect::new(/*x*/ 0, /*y*/ 0, /*width*/ 100, /*height*/ 4);
+    let mut buffer = Buffer::empty(area);
+    layout.render(area, &mut buffer, /*start_row*/ 0);
+    let rendered = buffer
+        .content
+        .chunks(usize::from(area.width))
+        .map(|row| row.iter().map(ratatui::buffer::Cell::symbol).collect::<String>())
+        .collect::<Vec<_>>();
+    assert!(rendered.iter().any(|line| {
+        line.contains("+ 7 lines")
+            && line.contains(&format!("{} to expand", shortcut.display_label()))
+            && line.contains("5:01 PM")
+    }), "{rendered:?}");
+}
+#[test]
+fn mikodex_assistant_timestamp_is_appended_to_the_message_line() {
+    let mut lines = vec![crate::terminal_hyperlinks::HyperlinkLine::new(
+        ratatui::text::Line::from("Assistant answer"),
+    )];
+    crate::terminal_hyperlinks::append_timestamp_to_hyperlink_lines(&mut lines, "9:52 AM");
+    assert_eq!(lines.len(), 1);
+    assert_eq!(lines[0].line.to_string(), "Assistant answer \u{2022} 9:52 AM");
+}

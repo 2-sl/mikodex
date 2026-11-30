@@ -1020,3 +1020,77 @@ async fn live_center_show_more_navigation_search_and_loading() {
     );
     insta::assert_snapshot!(screen(&view, /*width*/ 80, /*height*/ 12).lines().nth(6).unwrap(), @"  ›   Show more matches");
 }
+
+#[tokio::test]
+async fn mikodex_docked_agent_center_renders_latest_activity_details_once() {
+    let app = make_test_app().await;
+    let id = ThreadId::new();
+    let view = app.agents_overview_view(
+        vec![overview_thread(
+            id,
+            /*parent_thread_id*/ None,
+            "Task",
+            ThreadStatus::Idle,
+        )],
+        Some(id),
+    );
+    let activity_lines = view.rows[0]
+        .details
+        .lines
+        .iter()
+        .map(|line| line.to_string())
+        .collect::<Vec<_>>();
+    assert!(activity_lines.iter().any(|line| line == "Latest activity"));
+    assert!(activity_lines
+        .iter()
+        .any(|line| line.contains("No activity details available.")));
+
+    let area = Rect::new(/*x*/ 0, /*y*/ 0, /*width*/ 100, /*height*/ 80);
+    let mut buf = ratatui::buffer::Buffer::empty(area);
+    view.render_docked(area, &mut buf);
+    let rendered = buf
+        .content
+        .chunks(usize::from(area.width))
+        .map(|row| row.iter().map(ratatui::buffer::Cell::symbol).collect::<String>())
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert_eq!(rendered.matches("Task details").count(), 1, "{rendered}");
+    assert_eq!(rendered.matches("Latest activity").count(), 1, "{rendered}");
+    assert_eq!(
+        rendered.matches("No activity details available.").count(),
+        1,
+        "{rendered}"
+    );
+}
+#[tokio::test]
+async fn mikodex_narrow_agent_rows_hide_status_without_losing_task_title() {
+    let app = make_test_app().await;
+    app.agents_overview.view_state.lock().unwrap().grouping = AgentsOverviewGrouping::Model;
+    let id = ThreadId::new();
+    let view = app.agents_overview_view(
+        vec![overview_thread(
+            id,
+            /*parent_thread_id*/ None,
+            "Narrow layout task",
+            ThreadStatus::Idle,
+        )],
+        Some(id),
+    );
+    let render_docked = |width| {
+        let area = Rect::new(/*x*/ 0, /*y*/ 0, width, /*height*/ 40);
+        let mut buffer = ratatui::buffer::Buffer::empty(area);
+        view.render_docked(area, &mut buffer);
+        buffer
+            .content
+            .chunks(usize::from(width))
+            .map(|row| row.iter().map(ratatui::buffer::Cell::symbol).collect::<String>())
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    let wide = render_docked(100);
+    let narrow = render_docked(55);
+    let wide_task_row = wide.lines().find(|line| line.contains("Narrow layout task")).unwrap();
+    let narrow_task_row = narrow.lines().find(|line| line.contains("Narrow layout task")).unwrap();
+    assert!(wide_task_row.contains("Ready"), "{wide_task_row}");
+    assert!(!narrow_task_row.contains("Ready"), "{narrow_task_row}");
+}

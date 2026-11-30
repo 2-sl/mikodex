@@ -1,5 +1,6 @@
 ---
 source: tui/src/app/agent_center_tests.rs
+assertion_line: 116
 expression: "format!(\"Initial display:\\n{before}\\n\\nAfter subagents fail under Alpha and Ready task:\\n{after}\")"
 ---
 Initial display:
@@ -16,10 +17,10 @@ Initial display:
   › ● Alpha                                               │
                                                           │ Project
   Ready  1                                                │ /tmp/project
-    ○ Ready task                                          │
+    ○ Ready task                                          │ …
+                                                          │
                                                           │ Prompt
                                                           │ Alpha
-                                                          │
   ? help  esc back  ↑/↓ move  enter open  n new
 
 After subagents fail under Alpha and Ready task:
@@ -36,8 +37,8 @@ After subagents fail under Alpha and Ready task:
     ● Bravo                                               │
                                                           │ Project
   Ready  1                                                │ /tmp/project
-    ○ 📌  Ready task                                       │
+    ○ 📌  Ready task                                       │ …
+                                                          │
                                                           │ Prompt
                                                           │ Progress update 3
-                                                          │
   ? help  esc back  ↑/↓ move  enter open  n new

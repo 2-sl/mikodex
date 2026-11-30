@@ -99,6 +99,7 @@ pub(super) struct SidePaneLayout {
     pub(super) passive: Rect,
     pub(super) divider: u16,
     pub(super) tab_strip: Rect,
+    pub(super) custom: bool,
 }
 
 /// The settled chat split used to check pointer events against the last painted frame.
@@ -117,6 +118,12 @@ fn visible_split(app: &App, tui: &Tui, area: Rect) -> Option<SidebarLayout> {
 }
 
 pub(super) fn split_layout(app: &App, tui: &Tui, area: Rect) -> Option<SidebarLayout> {
+    if let Some(dock) = super::agents_overview_dock::layout(app, area)
+        && dock.custom
+        && !dock.side_session.is_empty()
+    {
+        return custom_pair_layout(app, &dock).map(SidebarLayout::Chat);
+    }
     let content = app.sidebar()?.visible_content()?;
     if area.width < 100
         || app.conversation_frame.has_caller_inset()
@@ -130,6 +137,96 @@ pub(super) fn split_layout(app: &App, tui: &Tui, area: Rect) -> Option<SidebarLa
         app.panel_focus().unwrap_or(PaneFocus::Main),
         sidebar_areas(app, tui, area, /*fraction*/ 1.0)?,
     )
+}
+
+pub(super) fn side_session_child(app: &App) -> Option<ThreadId> {
+    match app.sidebar()?.visible_content()? {
+        SidebarContent::Chat(child) => Some(child),
+        SidebarContent::Subagents => app.docked_agent().map(|(_, child)| child),
+        SidebarContent::Chooser | SidebarContent::Document(_) => None,
+    }
+}
+
+fn side_session_owner(app: &App, child: ThreadId) -> Option<ThreadId> {
+    app.side_threads
+        .get(&child)
+        .map(|side| side.parent_thread_id)
+        .or_else(|| {
+            app.docked_agent()
+                .filter(|(_, agent)| *agent == child)
+                .map(|(parent, _)| parent)
+        })
+}
+
+pub(super) fn side_session_available(app: &App) -> bool {
+    if app
+        .chat_widget
+        .selected_index_for_present_view(AGENTS_OVERVIEW_VIEW_ID)
+        .is_some()
+        || !app.local_settings.transcript_mode.is_owned()
+        || (app.zoomed_thread.is_some()
+            && app.zoomed_thread == app.current_displayed_thread_id())
+    {
+        return false;
+    }
+    let Some(child) = side_session_child(app) else {
+        return false;
+    };
+    let Some(owner) = side_session_owner(app, child) else {
+        return false;
+    };
+    let Some(active) = app.current_displayed_thread_id() else {
+        return false;
+    };
+    let passive_thread = if active == child {
+        owner
+    } else if active == owner {
+        child
+    } else {
+        return false;
+    };
+    app.side_companions.contains_key(&passive_thread)
+}
+
+pub(super) fn side_session_is_active(app: &App) -> bool {
+    side_session_child(app).is_some_and(|child| app.current_displayed_thread_id() == Some(child))
+}
+
+pub(super) fn custom_pair_layout(
+    app: &App,
+    dock: &super::agents_overview_dock::AgentsOverviewDockLayout,
+) -> Option<SidePaneLayout> {
+    if dock.main_panel.is_empty()
+        || dock.side_session.is_empty()
+        || app
+            .chat_widget
+            .selected_index_for_present_view(AGENTS_OVERVIEW_VIEW_ID)
+            .is_some()
+    {
+        return None;
+    }
+    let child = side_session_child(app)?;
+    let owner = side_session_owner(app, child)?;
+    let active = app.current_displayed_thread_id()?;
+    let (focused, passive_panel, passive_thread) = if active == child {
+        (dock.side_session, dock.main_panel, owner)
+    } else if active == owner {
+        (dock.main_panel, dock.side_session, child)
+    } else {
+        return None;
+    };
+    if !app.side_companions.contains_key(&passive_thread) {
+        return None;
+    }
+    let [tab_strip, passive] = tab_and_body(passive_panel);
+    Some(SidePaneLayout {
+        focused,
+        passive_thread,
+        passive,
+        divider: 0,
+        tab_strip,
+        custom: true,
+    })
 }
 
 pub(super) fn pair_layout(
@@ -170,6 +267,7 @@ pub(super) fn pair_layout(
         passive_thread,
         tab_strip,
         divider: parent.right(),
+        custom: false,
     })
 }
 

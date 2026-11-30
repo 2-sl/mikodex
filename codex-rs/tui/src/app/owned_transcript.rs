@@ -295,7 +295,14 @@ impl App {
             .map(|_| self.chat_widget.command_reference_items())
             .unwrap_or_default();
         let command_scroll = self.agents_overview.command_reference_scroll;
-        let layout = sidebar::paint_layout(self, tui, conversation_viewport);
+        let custom_side_session = agents_dock
+            .as_ref()
+            .filter(|dock| dock.custom && !dock.side_session.is_empty())
+            .and_then(|dock| side_pane::custom_pair_layout(self, dock))
+            .map(sidebar::SidebarLayout::Chat);
+        let layout = custom_side_session.or_else(|| {
+            sidebar::paint_layout(self, tui, conversation_viewport)
+        });
         let displayed = self.current_displayed_thread_id();
         let chat = match displayed.and_then(|id| self.side_pair_key(id)) {
             Some(child) if Some(child) == displayed => TabState::Active,

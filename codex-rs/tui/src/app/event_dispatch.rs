@@ -4129,10 +4129,10 @@ impl App {
                 self.save_config_preference(tui, preference).await;
             }
             AppEvent::UpdateTuiPreference(preference) => {
-                let saved_message = match preference {
+                let saved_message = match &preference {
                     crate::app_event::TuiPreference::RenderTables(enabled) => format!(
                         "Markdown table rendering turned {} and saved.",
-                        if enabled { "on" } else { "off" }
+                        if *enabled { "on" } else { "off" }
                     ),
                     crate::app_event::TuiPreference::LayoutCacheEntries(entries) => format!(
                         "Transcript layout cache limit set to {entries} entries per view and saved."
@@ -4142,12 +4142,15 @@ impl App {
                     ),
                     crate::app_event::TuiPreference::AgentCommandCenterSidebar(enabled) => format!(
                         "Agent Command Center sidebar turned {} and saved.",
-                        if enabled { "on" } else { "off" }
+                        if *enabled { "on" } else { "off" }
                     ),
                     crate::app_event::TuiPreference::CommandListSidebar(enabled) => format!(
                         "Command list sidebar turned {} and saved.",
-                        if enabled { "on" } else { "off" }
+                        if *enabled { "on" } else { "off" }
                     ),
+                    crate::app_event::TuiPreference::PanelLayout(_) => {
+                        "Panel layout changed and saved.".to_string()
+                    }
                 };
                 match self.persist_tui_preference(preference).await {
                     Ok(()) => self.chat_widget.add_info_message(saved_message, /*hint*/ None),

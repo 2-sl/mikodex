@@ -351,13 +351,14 @@ impl CapturedSideWork {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum TuiPreference {
     RenderTables(bool),
     LayoutCacheEntries(usize),
     LayoutCacheMemoryMiB(usize),
     AgentCommandCenterSidebar(bool),
     CommandListSidebar(bool),
+    PanelLayout(String),
 }
 
 #[allow(clippy::large_enum_variant)]

@@ -729,6 +729,7 @@ impl SidebarLayout {
     pub(super) fn divider_area(&self) -> Option<Rect> {
         let (x, pane) = match self {
             Self::Panel { main, .. } => (main.right(), *main),
+            Self::Chat(panes) if panes.custom => return None,
             Self::Chat(panes) => (panes.divider, panes.focused.union(panes.tab_strip)),
         };
         (!pane.is_empty()).then(|| Rect::new(x, pane.y, side_pane::GAP, pane.height))

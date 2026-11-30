@@ -915,8 +915,8 @@ pub enum BuiltinStatusLine {
     Default,
 }
 
-/// Visibility preferences for the persistent TUI side rails.
-#[derive(Serialize, Deserialize, Debug, Copy, Clone, PartialEq, Eq, JsonSchema)]
+/// Visibility and recursive panel layout preferences for the TUI side panels.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, JsonSchema)]
 #[serde(default)]
 #[schemars(deny_unknown_fields)]
 pub struct TuiSidebar {
@@ -924,6 +924,8 @@ pub struct TuiSidebar {
     pub agent_command_center: bool,
     /// Show the slash-command reference rail when the terminal is wide enough.
     pub command_list: bool,
+    /// Optional recursive panel arrangement, configured with /layout set.
+    pub layout: Option<String>,
 }
 
 impl Default for TuiSidebar {
@@ -931,6 +933,7 @@ impl Default for TuiSidebar {
         Self {
             agent_command_center: true,
             command_list: true,
+            layout: None,
         }
     }
 }

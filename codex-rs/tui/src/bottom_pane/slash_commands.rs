@@ -523,4 +523,33 @@ mod tests {
             Some(SlashCommandItem::ServiceTier(command))
         );
     }
+
+    #[test]
+    fn mikodex_korean_keyboard_conversion_handles_composed_syllables_and_jamo() {
+        assert_eq!(
+            korean_keyboard_input_as_qwerty("\u{BCBC}\u{3151}\u{3145}").as_deref(),
+            Some("quit")
+        );
+        assert_eq!(
+            korean_keyboard_input_as_qwerty("\u{3131}\u{314F}\u{3133}").as_deref(),
+            Some("rkrt")
+        );
+        assert_eq!(korean_keyboard_input_as_qwerty("help\u{1F986}"), None);
+    }
+
+    #[test]
+    fn mikodex_korean_keyboard_input_resolves_commands_without_explicit_aliases() {
+        assert_eq!(
+            find_builtin_command("\u{3160}\u{314E}\u{3141}", all_enabled_flags()),
+            Some(SlashCommand::Background)
+        );
+        assert_eq!(
+            find_builtin_command("\u{BCBC}\u{3151}\u{3145}", all_enabled_flags()),
+            Some(SlashCommand::Quit)
+        );
+        assert_eq!(
+            find_builtin_command("\u{3137}\u{D10B}", all_enabled_flags()),
+            Some(SlashCommand::Exit)
+        );
+    }
 }

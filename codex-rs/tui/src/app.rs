@@ -204,6 +204,7 @@ mod agent_picker;
 mod agent_status_feed;
 #[cfg(any(unix, windows))]
 mod agents_overview;
+pub(crate) mod panel_layout;
 mod agents_overview_actions;
 mod agents_overview_details;
 pub(crate) mod agents_overview_discovery;

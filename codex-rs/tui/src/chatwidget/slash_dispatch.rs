@@ -133,6 +133,49 @@ impl ChatWidget {
         self.bottom_pane.record_pending_slash_command_history();
     }
 
+    fn dispatch_panel_layout_command(&mut self, args: &str) {
+        let trimmed = args.trim();
+        if trimmed.is_empty() {
+            let current = self
+                .local_settings
+                .tui
+                .sidebar
+                .layout
+                .as_deref()
+                .filter(|layout| !layout.trim().is_empty())
+                .map(|layout| layout.strip_prefix("v1:").unwrap_or(layout))
+                .unwrap_or("default (Agent Command Center | main | command list)");
+            self.add_info_message(
+                format!(
+                    "Panel layout: {current}. Use /layout set <expression> or /layout reset. Panes: main, agent-command-center, command-list, side-session."
+                ),
+                /*hint*/ None,
+            );
+            return;
+        }
+        let mut parts = trimmed.splitn(2, char::is_whitespace);
+        let action = parts.next().unwrap_or_default();
+        let value = parts.next().unwrap_or_default().trim();
+        if action.eq_ignore_ascii_case("reset") && value.is_empty() {
+            self.app_event_tx.send(AppEvent::UpdateTuiPreference(
+                TuiPreference::PanelLayout(String::new()),
+            ));
+            return;
+        }
+        if action.eq_ignore_ascii_case("set") && !value.is_empty() {
+            match crate::app::panel_layout::normalize(value) {
+                Ok(layout) => self.app_event_tx.send(AppEvent::UpdateTuiPreference(
+                    TuiPreference::PanelLayout(layout),
+                )),
+                Err(error) => self.add_error_message(format!("Invalid panel layout: {error}")),
+            }
+            return;
+        }
+        self.add_error_message(
+            "Usage: /layout [set <expression>|reset]. Use columns(...) and rows(...) with panel names; suffix children with :weight to set their relative size.".to_string(),
+        );
+    }
+
     fn apply_plan_slash_command(&mut self) -> bool {
         if !self.collaboration_modes_enabled() {
             self.add_info_message(
@@ -652,6 +695,7 @@ impl ChatWidget {
                     /*hint*/ None,
                 );
             }
+            SlashCommand::Layout => self.dispatch_panel_layout_command(""),
             SlashCommand::Sidebar => {
                 let agent_center = if self.local_settings.tui.sidebar.agent_command_center { "on" } else { "off" };
                 let command_list = if self.local_settings.tui.sidebar.command_list { "on" } else { "off" };
@@ -1262,6 +1306,7 @@ impl ChatWidget {
             SlashCommand::Pets if !trimmed.is_empty() => {
                 self.select_pet_by_id(args);
             }
+            SlashCommand::Layout => self.dispatch_panel_layout_command(&args),
             SlashCommand::Render => {
                 let mut parts = trimmed.split_whitespace();
                 let target = parts.next().unwrap_or_default().to_ascii_lowercase();
@@ -1690,6 +1735,7 @@ impl ChatWidget {
             | SlashCommand::Background
             | SlashCommand::Render
             | SlashCommand::Sidebar
+            | SlashCommand::Layout
             | SlashCommand::Tui
             | SlashCommand::Pets => QueueDrain::Stop,
         }
@@ -1747,3 +1793,7 @@ impl ChatWidget {
         false
     }
 }
+
+#[cfg(test)]
+#[path = "slash_dispatch_tests.rs"]
+mod tests;

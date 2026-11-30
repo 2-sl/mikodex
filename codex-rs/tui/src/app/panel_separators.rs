@@ -49,3 +49,26 @@ pub(super) fn draw_vertical_at(
     };
     buf[(x, y)].set_symbol(symbol).set_style(style);
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mikodex_panel_boundaries_use_box_glyphs_and_join_at_crossings() {
+        let area = Rect::new(
+            /*x*/ 0, /*y*/ 0, /*width*/ 5, /*height*/ 5,
+        );
+        let mut buffer = Buffer::empty(area);
+        draw_horizontal(&mut buffer, Rect::new(1, 2, 3, 1), Style::default());
+        draw_vertical(
+            &mut buffer,
+            Rect::new(3, 0, 1, 5),
+            Style::default(),
+            &[(2, VerticalJunction::FromLeft)],
+        );
+        assert_eq!(buffer[(1, 2)].symbol(), "\u{2500}");
+        assert_eq!(buffer[(3, 1)].symbol(), "\u{2502}");
+        assert_eq!(buffer[(3, 2)].symbol(), "\u{2524}");
+    }
+}

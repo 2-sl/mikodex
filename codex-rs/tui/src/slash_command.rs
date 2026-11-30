@@ -68,6 +68,7 @@ pub enum SlashCommand {
     Theme,
     Render,
     Sidebar,
+    Layout,
     #[strum(to_string = "background", serialize = "bga")]
     Background,
     #[strum(to_string = "pets", serialize = "pet")]
@@ -138,6 +139,7 @@ impl SlashCommand {
             SlashCommand::Theme => "choose a syntax highlighting theme",
             SlashCommand::Render => "toggle Markdown tables and tune the transcript layout cache",
             SlashCommand::Sidebar => "show or hide the Agent Command Center and command list rails",
+            SlashCommand::Layout => "arrange Mikodex panels using nested rows and columns",
             SlashCommand::Background => {
                 "set, clear, or toggle the animated chat background; /bga is an alias"
             }
@@ -216,6 +218,7 @@ impl SlashCommand {
                 | SlashCommand::Background
                 | SlashCommand::Render
                 | SlashCommand::Sidebar
+                | SlashCommand::Layout
         )
     }
 
@@ -240,6 +243,7 @@ impl SlashCommand {
                 | SlashCommand::Background
                 | SlashCommand::Render
                 | SlashCommand::Sidebar
+                | SlashCommand::Layout
         )
     }
 
@@ -271,6 +275,7 @@ impl SlashCommand {
                 | SlashCommand::Background
                 | SlashCommand::Render
                 | SlashCommand::Sidebar
+                | SlashCommand::Layout
         )
     }
 
@@ -338,7 +343,8 @@ impl SlashCommand {
             | SlashCommand::Btw
             | SlashCommand::Background
             | SlashCommand::Render
-            | SlashCommand::Sidebar => true,
+            | SlashCommand::Sidebar
+            | SlashCommand::Layout => true,
             SlashCommand::Rollout => true,
             SlashCommand::TestApproval => true,
             SlashCommand::Agents | SlashCommand::MultiAgents => true,
@@ -406,6 +412,19 @@ mod tests {
         assert_eq!(
             SlashCommand::from_str("approve"),
             Ok(SlashCommand::AutoReview)
+        );
+    }
+
+    #[test]
+    fn mikodex_background_and_korean_exit_aliases_parse() {
+        assert_eq!(SlashCommand::from_str("bga"), Ok(SlashCommand::Background));
+        assert_eq!(
+            SlashCommand::from_str("\u{BCBC}\u{3151}\u{3145}"),
+            Ok(SlashCommand::Quit)
+        );
+        assert_eq!(
+            SlashCommand::from_str("\u{3137}\u{D10B}"),
+            Ok(SlashCommand::Exit)
         );
     }
 }

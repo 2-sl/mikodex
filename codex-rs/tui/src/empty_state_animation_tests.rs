@@ -467,3 +467,27 @@ fn onboarding_keeps_full_color_after_budget_and_pause() {
         },
     );
 }
+
+#[test]
+fn mikodex_custom_background_and_toggle_persist_across_reloads() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path().join("home");
+    let source = temp.path().join("source.png");
+    image::RgbaImage::from_pixel(3, 2, image::Rgba([17, 34, 51, 255]))
+        .save(&source)
+        .unwrap();
+    let mut animation = EmptyStateAnimation::for_home(&home);
+    assert!(animation.is_background_enabled());
+    animation.set_background_enabled(false, &home).unwrap();
+    assert!(!EmptyStateAnimation::for_home(&home).is_background_enabled());
+    let saved = animation.set_background_image(&source, &home).unwrap();
+    assert!(animation.is_background_enabled());
+    let reloaded = EmptyStateAnimation::for_home(&home);
+    assert!(reloaded.is_background_enabled());
+    assert_eq!(reloaded.background_image_path(), Some(saved.as_path()));
+    let mut reloaded = reloaded;
+    reloaded.clear_background_image(&home).unwrap();
+    let cleared = EmptyStateAnimation::for_home(&home);
+    assert!(cleared.is_background_enabled());
+    assert_eq!(cleared.background_image_path(), None);
+}
