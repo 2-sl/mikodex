@@ -224,15 +224,21 @@ impl App {
         let activity = self.agents_overview.activity.get(&thread_id).filter(|_| {
             channel.is_none_or(|channel| channel.attachment() == ThreadEventAttachment::Live)
         });
-        if matches!(source.status, ThreadStatus::Active { .. })
-            && let Some(header) = activity
-                .and_then(|activity| activity.reasoning.as_ref())
-                .and_then(|reasoning| reasoning.header.as_ref())
-        {
-            if !is_child {
-                lines.push(Line::default());
-            }
-            lines.extend(["Latest activity".dim().into(), header.clone().into()]);
+        let latest_activity = matches!(source.status, ThreadStatus::Active { .. })
+            .then(|| {
+                activity
+                    .and_then(|activity| activity.reasoning.as_ref())
+                    .and_then(|reasoning| reasoning.header.as_ref())
+            })
+            .flatten();
+        if !is_child {
+            lines.push(Line::default());
+        }
+        lines.push("Latest activity".dim().into());
+        if let Some(header) = latest_activity {
+            lines.push(header.clone().into());
+        } else {
+            lines.push("No activity details available.".dim().italic().into());
         }
         let last_message = activity
             .and_then(|activity| activity.last_message.as_ref())

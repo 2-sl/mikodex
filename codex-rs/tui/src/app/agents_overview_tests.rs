@@ -1674,7 +1674,13 @@ async fn agents_overview_reasoning_uses_existing_events_and_expires_with_attachm
         app.track_agents_overview_notification(&reasoning_delta(thread_id, "oversized", &delta));
     }
     let details = app.agents_overview_details(&thread, &HashMap::new());
-    assert_eq!((details.lines, details.last_message), (Vec::new(), None));
+    assert!(
+        details
+            .lines
+            .iter()
+            .any(|line| line.to_string().contains("No activity details available."))
+    );
+    assert!(details.last_message.is_none());
     app.track_agents_overview_notification(&reasoning_delta(
         thread_id,
         "next",
@@ -1685,7 +1691,13 @@ async fn agents_overview_reasoning_uses_existing_events_and_expires_with_attachm
         .unwrap()
         .mark_replay_only();
     let details = app.agents_overview_details(&thread, &HashMap::new());
-    assert_eq!((details.lines, details.last_message), (Vec::new(), None));
+    assert!(
+        details
+            .lines
+            .iter()
+            .any(|line| line.to_string().contains("No activity details available."))
+    );
+    assert!(details.last_message.is_none());
     app.track_agents_overview_notification(&ServerNotification::ThreadClosed(
         ThreadClosedNotification {
             thread_id: thread_id.to_string(),
