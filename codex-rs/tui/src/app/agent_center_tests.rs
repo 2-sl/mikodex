@@ -155,7 +155,8 @@ async fn live_center_keeps_status_order_across_progress_refreshes() {
         view.rows[view.selected_index().unwrap()]
             .details
             .lines
-            .is_empty()
+            .iter()
+            .any(|line| line.to_string().contains("No activity details available."))
     );
     let after = screen(&view, /*width*/ 100, /*height*/ 18);
     insta::assert_snapshot!(format!(
@@ -176,7 +177,13 @@ async fn failed_background_worker_only_needs_attention_for_a_pending_request() {
     worker.source = SessionSource::SubAgent(SubAgentSource::Review);
     let view = app.agents_overview_view(vec![worker.clone()], Some(worker_id));
     assert_eq!(view.rows[0].group, AgentsOverviewGroup::Finished);
-    assert!(view.rows[0].details.lines.is_empty());
+    assert!(
+        view.rows[0]
+            .details
+            .lines
+            .iter()
+            .any(|line| line.to_string().contains("No activity details available."))
+    );
 
     let child = overview_thread(
         ThreadId::new(),
@@ -248,7 +255,13 @@ async fn live_center_sorts_arrivals_and_status_transitions_by_update_time() {
     assert_eq!(view.thread_ids(), vec![delta, alpha, bravo, charlie]);
     let selected = &view.rows[view.selected_index().unwrap()];
     assert_eq!(selected.group, AgentsOverviewGroup::Ready);
-    assert!(selected.details.lines.is_empty());
+    assert!(
+        selected
+            .details
+            .lines
+            .iter()
+            .any(|line| line.to_string().contains("No activity details available."))
+    );
     // Capture the actual compact rows before the refresh moves Alpha to a different index.
     let area = Rect::new(
         /*x*/ 17, /*y*/ 8, /*width*/ 48, /*height*/ 28,
@@ -262,7 +275,6 @@ async fn live_center_sorts_arrivals_and_status_transitions_by_update_time() {
         "Working"
     );
     let point = |y| (area.right() - 3, area.y + y).into();
-
     // A request from a descendant can still bring its idle parent to the top.
     threads.last_mut().unwrap().status = ThreadStatus::Active {
         active_flags: vec![ThreadActiveFlag::WaitingOnApproval],
