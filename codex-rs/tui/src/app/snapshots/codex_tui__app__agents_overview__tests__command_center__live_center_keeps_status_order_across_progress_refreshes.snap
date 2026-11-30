@@ -1,5 +1,6 @@
 ---
 source: tui/src/app/agent_center_tests.rs
+assertion_line: 116
 expression: "format!(\"Initial display:\\n{before}\\n\\nAfter subagents fail under Alpha and Ready task:\\n{after}\")"
 ---
 Initial display:
@@ -9,18 +10,18 @@ Initial display:
       Tasks                                               │ Task details
   Needs input  1                                          │
     ! Needs input                                         │ Alpha
-      Error                                               │ ● Working
-                                                          │
-  Working  3                                              │ Model: Unknown
-    ● Bravo                                               │ Reasoning: Unknown
-      Working                                             │
-    ● Charlie                                             │ Project
-      Working                                             │ /tmp/project
+                                                          │ ● Working
+  Working  3                                              │
+    ● Bravo                                               │ Model: Unknown
+    ● Charlie                                             │ Reasoning: Unknown
   › ● Alpha                                               │
-      Working                                             │ Prompt
+                                                          │ Project
+  Ready  1                                                │ /tmp/project
+    ○ Ready task                                          │ …
+                                                          │
+                                                          │ Prompt
                                                           │ Alpha
-  ↓                                                       │
-  ? help · esc back · ↑/↓ move · enter open · n new
+  ? help  esc back  ↑/↓ move  enter open  n new
 
 After subagents fail under Alpha and Ready task:
   Agent command center  Group: Status  g
@@ -29,15 +30,15 @@ After subagents fail under Alpha and Ready task:
       Tasks                                               │ Task details
   Needs input  1                                          │
     ! Needs input                                         │ Alpha
-      Error                                               │ ● Working
-                                                          │
-  Working  3                                              │ Model: Unknown
-    ● 📌  Charlie                                          │ Reasoning: Unknown
-      Working                                             │
-  › ● Alpha                                               │ Project
-      Working                                             │ /tmp/project
+                                                          │ ● Working
+  Working  3                                              │
+    ● 📌  Charlie                                          │ Model: Unknown
+  › ● Alpha                                               │ Reasoning: Unknown
     ● Bravo                                               │
-      Working                                             │ Prompt
+                                                          │ Project
+  Ready  1                                                │ /tmp/project
+    ○ 📌  Ready task                                       │ …
+                                                          │
+                                                          │ Prompt
                                                           │ Progress update 3
-  ↓                                                       │
-  ? help · esc back · ↑/↓ move · enter open · n new
+  ? help  esc back  ↑/↓ move  enter open  n new

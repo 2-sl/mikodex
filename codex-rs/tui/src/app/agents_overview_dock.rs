@@ -3,6 +3,7 @@
 use super::App;
 use super::agents_overview::{AGENTS_OVERVIEW_VIEW_ID, DetailsDividerDrag};
 use super::agents_overview_view::AgentsOverviewView;
+use super::panel_layout::{self, Separator};
 use super::panel_separators::{self, VerticalJunction};
 use crate::key_hint::KeyBindingListExt;
 use crate::legacy_core::config::edit::ConfigEdit;
@@ -58,6 +59,11 @@ pub(super) struct AgentsOverviewDockLayout {
     pub(super) conversation: Rect,
     pub(super) command_divider: Rect,
     pub(super) command_reference: Rect,
+    pub(super) main_panel: Rect,
+    pub(super) side_session: Rect,
+    pub(super) custom: bool,
+    separators: [Separator; 3],
+    separator_count: usize,
 }
 
 impl AgentsOverviewDockLayout {
@@ -67,6 +73,21 @@ impl AgentsOverviewDockLayout {
         app: &App,
         left_junction_rows: &[u16],
     ) {
+        if self.custom {
+            let style = if app.agents_overview.sidebar_focused
+                || app.agents_overview.command_reference_focused
+            {
+                Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD)
+            } else {
+                Style::default().dim()
+            };
+            panel_layout::draw_separators(
+                buf,
+                &self.separators[..self.separator_count],
+                style,
+            );
+            return;
+        }
         let left_style = if app.agents_overview.sidebar_focused
             || app
                 .agents_overview_dock_resize
@@ -108,6 +129,47 @@ impl AgentsOverviewDockLayout {
 pub(super) fn layout(app: &App, viewport: Rect) -> Option<AgentsOverviewDockLayout> {
     if viewport.width < 3 {
         return None;
+    }
+    if let Some(expression) = app
+        .local_settings
+        .tui
+        .sidebar
+        .layout
+        .as_deref()
+        .filter(|layout| !layout.trim().is_empty())
+        && let Ok(resolved) = panel_layout::resolve(
+            expression,
+            viewport,
+            app.local_settings.tui.sidebar.agent_command_center,
+            app.local_settings.tui.sidebar.command_list,
+            super::side_pane::side_session_available(app),
+        )
+    {
+        let side_is_active = !resolved.side_session.is_empty()
+            && super::side_pane::side_session_is_active(app);
+        let conversation = if side_is_active {
+            resolved.side_session
+        } else {
+            resolved.main
+        };
+        let has_custom_panel = !resolved.agent_command_center.is_empty()
+            || !resolved.command_list.is_empty()
+            || !resolved.side_session.is_empty();
+        if !has_custom_panel {
+            return None;
+        }
+        return Some(AgentsOverviewDockLayout {
+            sidebar: resolved.agent_command_center,
+            divider: Rect::default(),
+            conversation,
+            command_divider: Rect::default(),
+            command_reference: resolved.command_list,
+            main_panel: resolved.main,
+            side_session: resolved.side_session,
+            custom: true,
+            separators: resolved.separators,
+            separator_count: resolved.separator_count,
+        });
     }
     let show_agent_command_center = app.local_settings.tui.sidebar.agent_command_center;
     let show_command_list = app.local_settings.tui.sidebar.command_list && viewport.width >= 120;
@@ -195,6 +257,11 @@ pub(super) fn layout(app: &App, viewport: Rect) -> Option<AgentsOverviewDockLayo
                 conversation,
                 command_divider,
                 command_reference,
+                main_panel: conversation,
+                side_session: Rect::default(),
+                custom: false,
+                separators: [Separator::default(); 3],
+                separator_count: 0,
             })
         }
         (true, false) => {
@@ -210,6 +277,11 @@ pub(super) fn layout(app: &App, viewport: Rect) -> Option<AgentsOverviewDockLayo
                 conversation,
                 command_divider: Rect::default(),
                 command_reference: Rect::default(),
+                main_panel: conversation,
+                side_session: Rect::default(),
+                custom: false,
+                separators: [Separator::default(); 3],
+                separator_count: 0,
             })
         }
         (false, true) => {
@@ -225,6 +297,11 @@ pub(super) fn layout(app: &App, viewport: Rect) -> Option<AgentsOverviewDockLayo
                 conversation,
                 command_divider,
                 command_reference,
+                main_panel: conversation,
+                side_session: Rect::default(),
+                custom: false,
+                separators: [Separator::default(); 3],
+                separator_count: 0,
             })
         }
         (false, false) => None,

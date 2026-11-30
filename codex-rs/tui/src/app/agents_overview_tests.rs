@@ -1,5 +1,7 @@
 #[path = "agents_overview_discovery_tests.rs"]
 mod discovery;
+#[path = "agents_overview_resize_tests.rs"]
+mod dock_resize;
 
 use crate::app::app_server_requests::BufferedServerRequest;
 #[path = "agent_center_tests.rs"]

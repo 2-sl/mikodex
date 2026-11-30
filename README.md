@@ -11,28 +11,33 @@ state with an installed Codex.
 - **Mikodex user-facing name.** The CLI is presented as Mikodex and runs with
   the `mikodex` command. OpenAI-facing APIs, protocols, authentication, and
   service identifiers retain Codex naming where compatibility requires it.
-- **Agent Command Center sidebar.** The Agent Command Center stays pinned in a
+- **Agent Command Center sidebar.** In the default layout, the Agent Command Center stays pinned in a
   left sidebar while the selected agent session appears in the main chat area.
-- **Command reference sidebar.** A right sidebar lists available slash commands
+- **Command reference sidebar.** In the default layout, a right sidebar lists available slash commands
   with short descriptions when the terminal is wide enough (120 columns or
   more).
-- **Side conversations beside the main chat.** In the full-screen terminal
+- **Side conversations beside the main chat.** In the default full-screen terminal
   layout, `/side` keeps the main thread visible on the left and opens the side
   thread on the right. Click either pane or use `Ctrl+/` to switch which
-  conversation receives input.
+  conversation receives input. A custom panel tree can place the side session
+  in any row or column.
 - **Consistent panel separators.** Agent Command Center, command reference,
   and side-conversation boundaries use Unicode box drawing, with connected
   junctions where a horizontal divider meets a vertical panel edge.
 - **Latest activity slot.** Agent Command Center task details always reserve a
   Latest activity heading and one content line. They show the active reasoning
   summary when available, otherwise `No activity details available.`.
-- **Keyboard focus across panes.** With an empty chat draft, use the left and
-  right arrows to move through the Agent Command Center, main chat, optional
+- **Keyboard focus across panes.** In the default layout, with an empty chat draft, use
+  the left and right arrows to move through the Agent Command Center, main chat, optional
   side chat, and command reference. The right reference scrolls with Up and
   Down when focused. Enter in the Agent Command Center still opens the selected
   session; arrows keep editing a nonempty draft while chat has focus.
-- **Resizable sidebars.** Drag either dock divider with the mouse, or use the
-  keyboard controls below. Mikodex saves each width in your user config.
+- **Resizable sidebars.** Drag either default dock divider with the mouse, or use
+  the keyboard controls below. Mikodex saves each width in your user config.
+- **Custom panel layouts.** Arrange the main chat, Agent Command Center, command
+  list, and an open side session in nested horizontal or vertical splits with
+  `/layout set`. Relative weights control each split and the layout persists in
+  your user config. See [docs/panel-layout.md](docs/panel-layout.md).
 - **Korean keyboard input for slash commands.** Slash commands work when typed
   with a Korean 2-set keyboard layout active. For example, `/벼ㅑㅅ` and `/ㄷ턋`
   are accepted as `/quit` and `/exit`; the same conversion works for other
@@ -117,7 +122,8 @@ When the full-screen transcript layout is active, `/side` keeps the main
 conversation visible while the side session runs in a second pane. Click either
 pane or press `Ctrl+/` (the default side-conversation toggle) to switch focus.
 Drag the divider or use the keyboard resize shortcut above to change the split;
-the side pane starts at half the central chat area's width.
+the side pane starts at half the central chat area's width. A custom `/layout`
+can place the side session in any nested row or column with the other panels.
 
 When the chat draft is empty, the left and right arrows move keyboard focus
 between visible panes. The main chat moves left to the Agent Command Center;
@@ -133,9 +139,10 @@ Use these commands during a session; each change is saved in your user config an
 - /render table on|off enables or disables rich Markdown table rendering. /render or /render table shows the current setting.
 - /render cache shows the transcript layout cache limits. Set them with /render cache entries <1-1024> or /render cache memory <1-128>.
 - /sidebar agent-command-center on|off (alias: acc) controls the left Agent Command Center rail.
-- /sidebar command-list on|off (alias: cl) controls the right command reference rail. /sidebar shows both settings.
+- /sidebar command-list on|off (alias: cl) controls the command reference panel. /sidebar shows both settings.
+- /layout shows the saved arrangement. `/layout set <expression>` changes it; `/layout reset` restores the default.
 
-The two rails can be toggled independently. The command list still requires a wide terminal.
+The two panels can be toggled independently. In the default layout the command list requires a wide terminal; a custom layout can place it elsewhere. See [docs/panel-layout.md](docs/panel-layout.md) for the expression syntax and examples.
 
 The default layout cache limit is 128 entries and 32 MiB per transcript view. You can override it in your Mikodex config:
 
