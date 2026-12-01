@@ -2386,6 +2386,7 @@ impl App {
                 if !enabled {
                     self.agents_overview.sidebar_focused = false;
                     self.agents_overview_dock_drag = None;
+                    self.custom_panel_layout_drag = None;
                     self.agents_overview_dock_resize = None;
                 }
             }
@@ -2395,6 +2396,7 @@ impl App {
                 if !enabled {
                     self.agents_overview.command_reference_focused = false;
                     self.agents_overview_dock_drag = None;
+                    self.custom_panel_layout_drag = None;
                     self.agents_overview_dock_resize = None;
                 }
             }
@@ -2405,6 +2407,7 @@ impl App {
                 self.agents_overview.sidebar_focused = false;
                 self.agents_overview.command_reference_focused = false;
                 self.agents_overview_dock_drag = None;
+                self.custom_panel_layout_drag = None;
                 self.agents_overview_dock_resize = None;
             }
         }

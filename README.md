@@ -124,6 +124,8 @@ pane or press `Ctrl+/` (the default side-conversation toggle) to switch focus.
 Drag the divider or use the keyboard resize shortcut above to change the split;
 the side pane starts at half the central chat area's width. A custom `/layout`
 can place the side session in any nested row or column with the other panels.
+Custom layout dividers remain draggable in the normal view; releasing a divider
+saves its new proportions to the layout setting.
 
 When the chat draft is empty, the left and right arrows move keyboard focus
 between visible panes. The main chat moves left to the Agent Command Center;
