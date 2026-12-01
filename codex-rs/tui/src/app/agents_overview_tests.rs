@@ -17,6 +17,84 @@ use crate::backend_id::BackendId;
 use crate::chatwidget::tests::helpers::normalize_agent_center_snapshot;
 use codex_config::types::AgentsOverviewGrouping as PersistedAgentsOverviewGrouping;
 
+#[tokio::test]
+async fn mikodex_task_hierarchy_flattens_nested_tasks_and_collapses_by_parent() {
+    let app = make_test_app().await;
+    let root = ThreadId::from_u128(0x101);
+    let child = ThreadId::from_u128(0x102);
+    let grandchild = ThreadId::from_u128(0x103);
+    let orphan = ThreadId::from_u128(0x104);
+    let sibling = ThreadId::from_u128(0x105);
+    app.agents_overview
+        .task_lineage
+        .record(child, root, crate::task_lineage::TaskCreationOrigin::UserCommand)
+        .expect("record child");
+    app.agents_overview
+        .task_lineage
+        .record(
+            grandchild,
+            child,
+            crate::task_lineage::TaskCreationOrigin::AgentTool,
+        )
+        .expect("record grandchild");
+    app.agents_overview
+        .task_lineage
+        .record(
+            sibling,
+            root,
+            crate::task_lineage::TaskCreationOrigin::UserCommand,
+        )
+        .expect("record sibling");
+    app.agents_overview
+        .task_lineage
+        .record(
+            orphan,
+            ThreadId::from_u128(0x999),
+            crate::task_lineage::TaskCreationOrigin::UserCommand,
+        )
+        .expect("record orphan");
+
+    let mut orphan_thread = overview_thread(orphan, None, "Orphan", ThreadStatus::Idle);
+    orphan_thread.parent_thread_id = Some(ThreadId::from_u128(0x998).to_string());
+    let view = app.agents_overview_view(
+        vec![
+            overview_thread(grandchild, None, "Grandchild", ThreadStatus::Idle),
+            orphan_thread,
+            overview_thread(sibling, None, "Sibling", ThreadStatus::Idle),
+            overview_thread(child, None, "Child", ThreadStatus::Idle),
+            overview_thread(root, None, "Root", ThreadStatus::Idle),
+        ],
+        Some(root),
+    );
+    assert_eq!(
+        view.rows.iter().map(|row| row.thread_id).collect::<Vec<_>>(),
+        vec![root, child, grandchild, sibling, orphan]
+    );
+    assert_eq!(view.rows[1].tree_prefix, "├─ ");
+    assert_eq!(view.rows[2].tree_prefix, "│  └─ ");
+    assert_eq!(view.rows[3].tree_prefix, "└─ ");
+    assert_eq!(
+        view.rows[1].created_by,
+        crate::task_lineage::TaskCreationOrigin::UserCommand
+    );
+    assert_eq!(
+        view.rows[2].created_by,
+        crate::task_lineage::TaskCreationOrigin::AgentTool
+    );
+    assert_eq!(view.rows[4].tree_root_thread_id, orphan);
+
+    assert_eq!(
+        view.visible_thread_ids_for_test(),
+        vec![root, child, grandchild, sibling, orphan]
+    );
+    app.agents_overview
+        .view_state
+        .lock()
+        .unwrap()
+        .collapsed_task_threads
+        .insert(root);
+    assert_eq!(view.visible_thread_ids_for_test(), vec![root, orphan]);
+}
 async fn make_test_app_with_chat() -> Box<App> {
     let mut app = make_test_app().await;
     attach_thread(&mut app, ThreadId::new());
@@ -803,6 +881,7 @@ async fn shared_overview_keeps_rows_and_replays_changes_over_stale_reads() -> Re
             AppEvent::DynamicToolThreadStarted {
                 thread,
                 task_tools_available: false,
+                lineage: None,
                 registered,
             },
         ))

@@ -32,11 +32,82 @@ use crate::bottom_pane::SelectionViewParams;
 use crate::chatwidget::ThreadInputStateRestoreMode;
 use crate::session_start::is_archived_session_error;
 use crate::startup_draft::StartupDraftPump;
+use crate::task_lineage::TaskCreationOrigin;
 use codex_app_server_protocol::SessionSource;
 use codex_app_server_protocol::Thread;
 use codex_app_server_protocol::ThreadHistoryMode;
 use codex_protocol::protocol::SubAgentSource;
 use std::collections::VecDeque;
+
+struct FlattenedTaskRow<'a> {
+    thread: &'a Thread,
+    prefix: String,
+    ancestors: Vec<ThreadId>,
+    has_children: bool,
+}
+
+fn has_task_lineage_cycle(
+    child_thread_id: &str,
+    parent_thread_id: &str,
+    lineage: &std::collections::BTreeMap<String, crate::task_lineage::TaskLineageMetadata>,
+) -> bool {
+    let mut visited = HashSet::new();
+    let mut cursor = parent_thread_id.to_string();
+    loop {
+        if cursor == child_thread_id || !visited.insert(cursor.clone()) {
+            return true;
+        }
+        let Some(metadata) = lineage.get(&cursor) else {
+            return false;
+        };
+        cursor.clone_from(&metadata.parent_thread_id);
+    }
+}
+
+fn flatten_task_tree<'a>(
+    thread: &'a Thread,
+    children: &HashMap<String, Vec<&'a Thread>>,
+    prefix: String,
+    child_indent: String,
+    ancestors: &mut Vec<ThreadId>,
+    visited: &mut HashSet<String>,
+    output: &mut Vec<FlattenedTaskRow<'a>>,
+) {
+    if !visited.insert(thread.id.clone()) {
+        return;
+    }
+    let descendants = children
+        .get(&thread.id)
+        .map(Vec::as_slice)
+        .unwrap_or_default();
+    let thread_id = ThreadId::from_string(&thread.id).ok();
+    output.push(FlattenedTaskRow {
+        thread,
+        prefix,
+        ancestors: ancestors.clone(),
+        has_children: !descendants.is_empty(),
+    });
+    let added_ancestor = thread_id
+        .map(|thread_id| ancestors.push(thread_id))
+        .is_some();
+    for (index, child) in descendants.iter().enumerate() {
+        let is_last = index + 1 == descendants.len();
+        let branch = if is_last { "└─ " } else { "├─ " };
+        let next_indent = if is_last { "   " } else { "│  " };
+        flatten_task_tree(
+            child,
+            children,
+            format!("{child_indent}{branch}"),
+            format!("{child_indent}{next_indent}"),
+            ancestors,
+            visited,
+            output,
+        );
+    }
+    if added_ancestor {
+        ancestors.pop();
+    }
+}
 
 pub(crate) const AGENTS_OVERVIEW_VIEW_ID: &str = "agents-overview";
 
@@ -112,6 +183,7 @@ pub(super) struct AgentsOverviewState {
     pub(super) input_states: HashMap<ThreadId, ThreadInputState>,
     pub(super) new_session_draft: Option<Box<StartupDraftPump>>,
     pub(super) dispatched_requests: HashMap<ThreadId, Vec<BufferedServerRequest>>,
+    pub(super) task_lineage: crate::task_lineage::TaskLineageStore,
 }
 
 impl AgentsOverviewState {
@@ -730,6 +802,42 @@ impl App {
             }
         }
 
+        let lineage = self.agents_overview.task_lineage.entries();
+        let visible_thread_ids = threads
+            .iter()
+            .map(|thread| thread.id.as_str())
+            .collect::<HashSet<_>>();
+        let mut task_children: HashMap<String, Vec<&Thread>> = HashMap::new();
+        let mut orphan_task_roots = HashSet::new();
+        for thread in &threads {
+            if let Some(metadata) = lineage.get(&thread.id) {
+                let parent_is_visible =
+                    visible_thread_ids.contains(metadata.parent_thread_id.as_str());
+                let cyclic =
+                    has_task_lineage_cycle(&thread.id, &metadata.parent_thread_id, &lineage);
+                if parent_is_visible && !cyclic && metadata.parent_thread_id != thread.id {
+                    task_children
+                        .entry(metadata.parent_thread_id.clone())
+                        .or_default()
+                        .push(thread);
+                } else if !parent_is_visible || cyclic || metadata.parent_thread_id == thread.id {
+                    orphan_task_roots.insert(thread.id.as_str());
+                }
+            }
+        }
+        for descendants in task_children.values_mut() {
+            descendants.sort_by(|left, right| {
+                right
+                    .updated_at
+                    .cmp(&left.updated_at)
+                    .then_with(|| left.id.cmp(&right.id))
+            });
+        }
+        let task_child_ids = task_children
+            .values()
+            .flat_map(|descendants| descendants.iter().map(|thread| thread.id.as_str()))
+            .collect::<HashSet<_>>();
+
         let voice_owner = self.voice_owner_thread_id().map(|id| id.to_string());
         let voice_session = threads
             .iter()
@@ -737,7 +845,11 @@ impl App {
             .map(|thread| &thread.session_id);
         let mut roots = threads
             .iter()
-            .filter(|thread| thread.parent_thread_id.is_none())
+            .filter(|thread| {
+                (thread.parent_thread_id.is_none()
+                    || orphan_task_roots.contains(thread.id.as_str()))
+                    && !task_child_ids.contains(thread.id.as_str())
+            })
             .map(|root| (root, agents_overview_group(root, &children)))
             .collect::<Vec<_>>();
         roots.sort_by(|(left, left_group), (right, right_group)| {
@@ -747,35 +859,63 @@ impl App {
                 .then_with(|| left.id.cmp(&right.id))
         });
         let mut rows = Vec::new();
-        for (root, group) in roots {
-            let Ok(thread_id) = ThreadId::from_string(&root.id) else {
+        for (root, root_group) in roots {
+            let Ok(root_thread_id) = ThreadId::from_string(&root.id) else {
                 continue;
             };
-            if self.agents_overview.hidden_threads.contains(&thread_id) {
+            if self.agents_overview.hidden_threads.contains(&root_thread_id) {
                 continue;
             }
-            let backend_id = self
-                .backend_registry
-                .owner(thread_id)
-                .or(self.app_server_backend_id);
-            rows.push(AgentsOverviewRow {
-                backend_id,
-                label_style: backend_id
-                    .map(|owner| self.backend_registry.thread_label_style(owner))
-                    .unwrap_or_default(),
-                search_id: self
-                    .agents_overview
-                    .search_matches
-                    .contains_key(&thread_id)
-                    .then_some(self.agents_overview.search_id),
-                unread: self.agents_overview.unread.contains(&thread_id),
-                details: self.agents_overview_details(root, &children),
-                thread: root.clone(),
-                thread_id,
-                group,
-                is_current: self.primary_thread_id == Some(thread_id),
-                has_voice: voice_session == Some(&root.session_id),
-            });
+            let mut flattened = Vec::new();
+            flatten_task_tree(
+                root,
+                &task_children,
+                String::new(),
+                String::new(),
+                &mut Vec::new(),
+                &mut HashSet::new(),
+                &mut flattened,
+            );
+            for flattened_row in flattened {
+                let thread = flattened_row.thread;
+                let Ok(thread_id) = ThreadId::from_string(&thread.id) else {
+                    continue;
+                };
+                if self.agents_overview.hidden_threads.contains(&thread_id) {
+                    continue;
+                }
+                let backend_id = self
+                    .backend_registry
+                    .owner(thread_id)
+                    .or(self.app_server_backend_id);
+                let created_by = lineage
+                    .get(&thread.id)
+                    .map_or(TaskCreationOrigin::Unknown, |metadata| metadata.created_by);
+                rows.push(AgentsOverviewRow {
+                    backend_id,
+                    label_style: backend_id
+                        .map(|owner| self.backend_registry.thread_label_style(owner))
+                        .unwrap_or_default(),
+                    search_id: self
+                        .agents_overview
+                        .search_matches
+                        .contains_key(&thread_id)
+                        .then_some(self.agents_overview.search_id),
+                    unread: self.agents_overview.unread.contains(&thread_id),
+                    details: self.agents_overview_details(thread, &children),
+                    thread: thread.clone(),
+                    thread_id,
+                    group: agents_overview_group(thread, &children),
+                    tree_root_group: root_group,
+                    tree_root_thread_id: root_thread_id,
+                    tree_prefix: flattened_row.prefix,
+                    tree_ancestors: flattened_row.ancestors,
+                    has_task_children: flattened_row.has_children,
+                    created_by,
+                    is_current: self.primary_thread_id == Some(thread_id),
+                    has_voice: voice_session == Some(&thread.session_id),
+                });
+            }
         }
 
         let mut view = AgentsOverviewView::new(

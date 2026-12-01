@@ -2,6 +2,7 @@
 
 use crate::app_event_sender::AppEventSender;
 use crate::dynamic_tools;
+use crate::task_lineage::TaskLineageStore;
 use axum::Router;
 use axum::body::Body;
 use axum::extract::State;
@@ -127,6 +128,7 @@ impl DynamicToolMcpServer {
         app_event_tx: AppEventSender,
         status_updates: broadcast::Sender<ThreadStatusChangedNotification>,
         worktrees: Option<crate::managed_worktree_tools::ManagedWorktreeTools>,
+        task_lineage: TaskLineageStore,
     ) -> std::io::Result<Self> {
         let listener = TcpListener::bind("127.0.0.1:0").await?;
         let address = listener.local_addr()?;
@@ -153,6 +155,7 @@ impl DynamicToolMcpServer {
             status_updates,
             server_config: server_config.clone(),
             worktrees,
+            task_lineage,
         };
         let service = StreamableHttpService::new(
             move || Ok(handler.clone()),
@@ -209,6 +212,7 @@ struct DynamicToolMcpHandler {
     status_updates: broadcast::Sender<ThreadStatusChangedNotification>,
     server_config: Value,
     worktrees: Option<crate::managed_worktree_tools::ManagedWorktreeTools>,
+    task_lineage: TaskLineageStore,
 }
 
 impl ServerHandler for DynamicToolMcpHandler {
@@ -333,6 +337,7 @@ impl ServerHandler for DynamicToolMcpHandler {
                 self.features.clone(),
                 self.status_updates.subscribe(),
                 Some(&app_event_tx),
+                self.task_lineage.clone(),
             )
             .await
         };

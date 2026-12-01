@@ -1017,7 +1017,10 @@ See the Mikodex keymap documentation for supported actions and examples."
         let upgrade_version = crate::updates::get_upgrade_version(&config);
 
         let agents_overview =
-            agents_overview::AgentsOverviewState::new(local_settings.tui.agents_overview_grouping);
+            agents_overview::AgentsOverviewState::new(
+                local_settings.tui.agents_overview_grouping,
+                local_settings.codex_home.as_path(),
+            );
         let mut app = Self {
             statusline_picker: None,
             statusline_metrics,

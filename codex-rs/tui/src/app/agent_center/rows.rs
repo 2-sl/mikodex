@@ -257,6 +257,22 @@ impl AgentsOverviewView {
                 prefix.push_str(status);
                 prefix.push_str(": ");
             }
+            if task.tree_root_thread_id != task.thread_id {
+                prefix.push_str(&task.tree_prefix);
+            }
+            if task.has_task_children {
+                prefix.push_str(if state.collapsed_task_threads.contains(&task.thread_id) {
+                    "▸ "
+                } else {
+                    "▾ "
+                });
+            }
+            let origin = task.created_by.label();
+            if !origin.is_empty() {
+                prefix.push('[');
+                prefix.push_str(origin);
+                prefix.push_str("] ");
+            }
             let prefix = Span::from(prefix);
             let task_title = Line::from(display_title(&task.thread).to_owned()).style(title_style);
             let mut task_title = task.label_style.render(

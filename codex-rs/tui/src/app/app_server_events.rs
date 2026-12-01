@@ -732,6 +732,7 @@ impl App {
                 .thread_tool_transport()
                 .configure(&mut thread_start_params);
             let features = self.config.features.get().clone();
+            let task_lineage = self.agents_overview.task_lineage.clone();
             let task = tokio::spawn(async move {
                 let response = crate::dynamic_tools::execute(
                     request_handle,
@@ -740,6 +741,7 @@ impl App {
                     features,
                     status_updates,
                     Some(&app_event_tx),
+                    task_lineage,
                 )
                 .await;
                 if inherits_task_tools

@@ -38,6 +38,7 @@ use crate::terminal_hyperlinks::plain_hyperlink_lines;
 use crate::terminal_hyperlinks::remap_wrapped_line;
 use crate::terminal_hyperlinks::visible_lines;
 use crate::thread_label::ThreadLabelStyle;
+use crate::task_lineage::TaskCreationOrigin;
 use codex_app_server_protocol::SessionSource;
 use codex_app_server_protocol::Thread;
 use codex_app_server_protocol::ThreadActiveFlag;
@@ -62,6 +63,7 @@ use ratatui::widgets::Paragraph;
 use ratatui::widgets::Widget;
 use std::cell::Cell;
 use std::collections::HashMap;
+use std::collections::HashSet;
 use std::path::Path;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -121,6 +123,12 @@ pub(super) struct AgentsOverviewRow {
     pub(super) is_current: bool,
     pub(super) unread: bool,
     pub(super) has_voice: bool,
+    pub(super) tree_prefix: String,
+    pub(super) tree_ancestors: Vec<ThreadId>,
+    pub(super) has_task_children: bool,
+    pub(super) tree_root_thread_id: ThreadId,
+    pub(super) tree_root_group: AgentsOverviewGroup,
+    pub(super) created_by: TaskCreationOrigin,
 }
 
 fn display_title(thread: &Thread) -> &str {
@@ -191,6 +199,7 @@ pub(super) struct AgentsOverviewViewState {
     pub(super) docked_area_height: u16,
     // The picker can finish this retained view when it selects the already active session.
     pub(super) completion: Option<ViewCompletion>,
+    pub(super) collapsed_task_threads: HashSet<ThreadId>,
 }
 
 impl AgentsOverviewViewState {
@@ -344,6 +353,14 @@ impl AgentsOverviewView {
         self.rows.iter().map(|row| row.thread_id).collect()
     }
 
+    #[cfg(test)]
+    pub(super) fn visible_thread_ids_for_test(&self) -> Vec<ThreadId> {
+        self.visible_indices()
+            .into_iter()
+            .map(|index| self.rows[index].thread_id)
+            .collect()
+    }
+
     pub(super) fn selected_thread_id(&self) -> Option<ThreadId> {
         self.selected_row().map(|row| row.thread_id)
     }
@@ -372,6 +389,13 @@ impl AgentsOverviewView {
         let action = self.keymap.action_for(key);
         if action == Some(ListAction::Cancel) && !editing_metadata && !help {
             return true;
+        }
+        if !help && !renaming {
+            match action {
+                Some(ListAction::MoveRight) if self.expand_selected_tree() => return false,
+                Some(ListAction::MoveLeft) if self.collapse_selected_tree() => return false,
+                _ => {}
+            }
         }
         let focus_conversation = !help
             && !renaming
@@ -417,9 +441,30 @@ impl AgentsOverviewView {
         !self.pin_action_pending
             && self.pin_action_supported
             && self.pinned_thread_ranks.is_some()
-            && self
-                .selected_row()
-                .is_some_and(|row| supports_shared_pinning(&row.thread.source))
+            && self.selected_row().is_some_and(|row| {
+                row.thread_id == row.tree_root_thread_id
+                    && supports_shared_pinning(&row.thread.source)
+            })
+    }
+
+    fn expand_selected_tree(&mut self) -> bool {
+        let Some(row) = self.selected_row() else {
+            return false;
+        };
+        if !row.has_task_children {
+            return false;
+        }
+        self.state().collapsed_task_threads.remove(&row.thread_id)
+    }
+
+    fn collapse_selected_tree(&mut self) -> bool {
+        let Some(row) = self.selected_row() else {
+            return false;
+        };
+        if !row.has_task_children {
+            return false;
+        }
+        self.state().collapsed_task_threads.insert(row.thread_id)
     }
 
     fn move_selection(&mut self, forward: bool) {
@@ -948,6 +993,10 @@ impl BottomPaneView for AgentsOverviewView {
                 ListAction::PageUp | ListAction::PageDown => {
                     self.page_selection(action);
                 }
+                ListAction::MoveRight
+                    if !self.state().editing_metadata() && self.expand_selected_tree() => {}
+                ListAction::MoveLeft
+                    if !self.state().editing_metadata() && self.collapse_selected_tree() => {}
                 ListAction::MoveRight if !self.state().editing_metadata() => self.activate(),
                 ListAction::MoveLeft | ListAction::MoveRight => {}
             }

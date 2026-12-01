@@ -437,14 +437,96 @@ impl App {
                 self.handle_startup_thread_started(app_server, result)
                     .await?;
             }
+            AppEvent::CreateMikodexChildTask {
+                parent_thread_id,
+                prompt,
+            } => {
+                let request_handle = app_server.request_handle();
+                let mut thread_start_params =
+                    crate::app_server_session::thread_start_params_from_config(
+                        &self.config,
+                        app_server.thread_params_mode(),
+                        app_server.remote_cwd_override(),
+                        /*session_start_source*/ None,
+                    );
+                app_server
+                    .thread_tool_transport()
+                    .configure(&mut thread_start_params);
+                let task_lineage = self.agents_overview.task_lineage.clone();
+                let features = self.config.features.get().clone();
+                let status_updates = self.dynamic_tool_status_updates.subscribe();
+                let app_event_tx = self.app_event_tx.clone();
+                let params = codex_app_server_protocol::DynamicToolCallParams {
+                    thread_id: parent_thread_id.to_string(),
+                    turn_id: format!("user-command-{}", uuid::Uuid::new_v4()),
+                    call_id: format!("user-command-{}", uuid::Uuid::new_v4()),
+                    namespace: Some(crate::dynamic_tools::NAMESPACE.to_string()),
+                    tool: "create_user_child_thread".to_string(),
+                    arguments: serde_json::json!({"prompt": prompt}),
+                };
+                tokio::spawn(async move {
+                    let response = crate::dynamic_tools::execute(
+                        request_handle,
+                        params,
+                        thread_start_params,
+                        features,
+                        status_updates,
+                        Some(&app_event_tx),
+                        task_lineage,
+                    )
+                    .await;
+                    app_event_tx.send(AppEvent::MikodexChildTaskCommandCompleted { response });
+                });
+            }
+            AppEvent::MikodexChildTaskCommandCompleted { response } => {
+                let text = response.content_items.iter().find_map(|item| match item {
+                    codex_app_server_protocol::DynamicToolCallOutputContentItem::InputText {
+                        text,
+                    } => Some(text.as_str()),
+                    _ => None,
+                });
+                if !response.success {
+                    self.chat_widget.add_error_message(
+                        text.unwrap_or("Could not create the child task.").to_string(),
+                    );
+                } else if let Some(thread_id) = text
+                    .and_then(|text| serde_json::from_str::<serde_json::Value>(text).ok())
+                    .and_then(|value| value.get("threadId")?.as_str().map(str::to_string))
+                {
+                    self.chat_widget.add_info_message(
+                        format!(
+                            "Created child task {} under the current task.",
+                            thread_id.chars().take(8).collect::<String>()
+                        ),
+                        /*hint*/ None,
+                    );
+                } else {
+                    self.chat_widget.add_info_message(
+                        text.unwrap_or("Created a child task.").to_string(),
+                        /*hint*/ None,
+                    );
+                }
+            }
             AppEvent::DynamicToolThreadStarted {
                 thread,
                 task_tools_available,
+                lineage,
                 registered,
             } => {
                 let Ok(thread_id) = ThreadId::from_string(&thread.id) else {
                     return Ok(AppRunControl::Continue);
                 };
+                if let Some(lineage) = lineage
+                    && let Ok(parent_thread_id) =
+                        ThreadId::from_string(&lineage.parent_thread_id)
+                    && let Err(error) = self.agents_overview.task_lineage.record(
+                        thread_id,
+                        parent_thread_id,
+                        lineage.created_by,
+                    )
+                {
+                    tracing::warn!(%error, %thread_id, "could not persist task lineage in the overview");
+                }
                 self.agents_overview
                     .dispatched_requests
                     .entry(thread_id)

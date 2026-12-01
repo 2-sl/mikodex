@@ -411,6 +411,15 @@ pub(crate) enum AppEvent {
         thread_id: ThreadId,
         revision: String,
     },
+    /// Create a persistent child task directly from the current thread.
+    CreateMikodexChildTask {
+        parent_thread_id: ThreadId,
+        prompt: String,
+    },
+    /// Display the result of a direct child-task command.
+    MikodexChildTaskCommandCompleted {
+        response: DynamicToolCallResponse,
+    },
     /// Create an empty thread from the command center.
     NewAgentsOverviewSession {
         backend_id: Option<crate::backend_id::BackendId>,
@@ -799,6 +808,7 @@ pub(crate) enum AppEvent {
     DynamicToolThreadStarted {
         thread: Thread,
         task_tools_available: bool,
+        lineage: Option<crate::task_lineage::TaskLineageMetadata>,
         registered: tokio::sync::oneshot::Sender<()>,
     },
 

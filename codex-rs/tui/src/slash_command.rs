@@ -35,6 +35,8 @@ pub enum SlashCommand {
     Delete,
     Resume,
     Fork,
+    /// Create a child task under the current task.
+    Task,
     Worktree,
     App,
     Init,
@@ -114,6 +116,7 @@ impl SlashCommand {
             SlashCommand::Delete => "permanently delete this session",
             SlashCommand::Clear => "clear the terminal and start a new chat",
             SlashCommand::Fork => "fork the current chat",
+            SlashCommand::Task => "create a child task under the current task; use /task <instruction>",
             SlashCommand::Worktree => "start or continue a conversation in a new worktree",
             SlashCommand::App => "continue this session in the Desktop app",
             SlashCommand::Quit | SlashCommand::Exit => "exit Mikodex",
@@ -199,6 +202,7 @@ impl SlashCommand {
                 | SlashCommand::New
                 | SlashCommand::Clear
                 | SlashCommand::Fork
+                | SlashCommand::Task
                 | SlashCommand::Plan
                 | SlashCommand::Goal
                 | SlashCommand::Voice
@@ -250,7 +254,7 @@ impl SlashCommand {
     /// Whether dispatch needs thread state to validate this command before consuming its draft.
     /// The composer must defer busy-state rejection and draft clearing for these commands.
     pub(crate) fn requires_dispatch_validation(self) -> bool {
-        matches!(self, SlashCommand::Fork | SlashCommand::Review)
+        matches!(self, SlashCommand::Fork | SlashCommand::Review | SlashCommand::Task)
     }
 
     /// Commands that do not require a writable current thread. The server must still be connected.
@@ -334,6 +338,7 @@ impl SlashCommand {
             | SlashCommand::Plugins
             | SlashCommand::Title
             | SlashCommand::Statusline
+            | SlashCommand::Task
             | SlashCommand::AutoReview
             | SlashCommand::Feedback
             | SlashCommand::Ide
@@ -378,6 +383,13 @@ mod tests {
 
     use super::SlashCommand;
 
+    #[test]
+    fn mikodex_task_command_accepts_inline_child_instructions() {
+        assert_eq!(SlashCommand::from_str("task"), Ok(SlashCommand::Task));
+        assert!(SlashCommand::Task.supports_inline_args());
+        assert!(SlashCommand::Task.requires_dispatch_validation());
+        assert!(SlashCommand::Task.available_during_task());
+    }
     #[test]
     fn stop_command_is_canonical_name() {
         assert_eq!(SlashCommand::Stop.command(), "stop");
