@@ -2,6 +2,9 @@
 
 use crate::app_event::AppEvent;
 use crate::app_event_sender::AppEventSender;
+use crate::task_lineage::TaskCreationOrigin;
+use crate::task_lineage::TaskLineageMetadata;
+use crate::task_lineage::TaskLineageStore;
 use codex_app_server_client::AppServerRequestHandle;
 use codex_app_server_client::TypedRequestError;
 use codex_app_server_protocol::Account;
@@ -296,6 +299,7 @@ pub(crate) async fn execute(
     features: Features,
     status_updates: broadcast::Receiver<ThreadStatusChangedNotification>,
     app_event_tx: Option<&AppEventSender>,
+    task_lineage: TaskLineageStore,
 ) -> DynamicToolCallResponse {
     match execute_inner(
         request_handle,
@@ -304,6 +308,7 @@ pub(crate) async fn execute(
         features,
         status_updates,
         app_event_tx,
+        task_lineage,
     )
     .await
     .and_then(success_response)
@@ -328,6 +333,7 @@ async fn execute_inner(
     features: Features,
     mut status_updates: broadcast::Receiver<ThreadStatusChangedNotification>,
     app_event_tx: Option<&AppEventSender>,
+    task_lineage: TaskLineageStore,
 ) -> Result<Value, String> {
     let mcp_config = thread_start_params.config.as_ref().and_then(|overrides| {
         let key = format!("mcp_servers.{NAMESPACE}");
@@ -337,6 +343,7 @@ async fn execute_inner(
     });
     match params.tool.as_str() {
         "list_threads" | "list_archived_threads" => {
+            task_lineage.refresh();
             let arguments: ListArguments = parse_arguments(params.arguments)?;
             let limit = arguments.limit.unwrap_or(DEFAULT_LIST_LIMIT);
             if !(1..=MAX_LIST_LIMIT).contains(&limit) {
@@ -373,7 +380,7 @@ async fn execute_inner(
                     },
                 })
                 .await?;
-            let threads = response.data.iter().map(thread_summary).collect::<Vec<_>>();
+            let threads = response.data.iter().map(|thread| thread_summary(thread, &task_lineage)).collect::<Vec<_>>();
             let navigation_hint = "Link to a returned thread in Markdown as [title](codex://threads/<id>); clicking opens it in the TUI.";
             if archived {
                 return Ok(json!({
@@ -393,6 +400,7 @@ async fn execute_inner(
             }))
         }
         "read_thread" => {
+            task_lineage.refresh();
             let arguments: ReadArguments = parse_arguments(params.arguments)?;
             let turn_limit = arguments.turn_limit.unwrap_or(DEFAULT_READ_TURN_LIMIT);
             let output_chars = arguments
@@ -495,6 +503,7 @@ async fn execute_inner(
                 }
                 Err(error) => return Err(error.to_string()),
             };
+            let lineage = task_lineage.metadata_for(&thread.id);
             Ok(json!({
                 "schemaVersion": 1,
                 "thread": {
@@ -505,7 +514,10 @@ async fn execute_inner(
                     "status": thread.status,
                     "cwd": thread.cwd,
                     "createdAt": thread.created_at,
-                    "updatedAt": thread.updated_at
+                    "updatedAt": thread.updated_at,
+                    "parentThreadId": thread.parent_thread_id,
+                    "mikodexParentThreadId": lineage.as_ref().map(|metadata| metadata.parent_thread_id.as_str()),
+                    "mikodexCreatedBy": lineage.map(|metadata| metadata.created_by.as_str())
                 },
                 "page": {
                     "order": "newest_first",
@@ -516,7 +528,12 @@ async fn execute_inner(
                 "turns": turns.iter().map(|turn| turn_summary(turn, arguments.include_outputs == Some(true), output_chars)).collect::<Vec<_>>(),
             }))
         }
-        "create_thread" => {
+        "create_thread" | "create_user_child_thread" => {
+            let created_by = if params.tool == "create_user_child_thread" {
+                TaskCreationOrigin::UserCommand
+            } else {
+                TaskCreationOrigin::AgentTool
+            };
             let arguments: CreateArguments = parse_arguments(params.arguments)?;
             validate_prompt(&arguments.prompt, MAX_INPUT_BYTES)?;
             let prompt = delegated_prompt(&params.thread_id, &arguments.prompt);
@@ -588,8 +605,25 @@ async fn execute_inner(
                 .await
                 .map_err(|error| error.to_string())?;
             let thread_id = started.thread.id.clone();
+            let parent_thread_id = ThreadId::from_string(&params.thread_id)
+                .map_err(|error| format!("invalid parent task ID: {error}"))?;
+            let child_thread_id = ThreadId::from_string(&thread_id)
+                .map_err(|error| format!("invalid child task ID: {error}"))?;
+            let lineage = TaskLineageMetadata {
+                parent_thread_id: params.thread_id.clone(),
+                created_by,
+            };
+            task_lineage
+                .record(child_thread_id, parent_thread_id, created_by)
+                .map_err(|error| format!("could not save task parent relationship: {error}"))?;
             let daybreak_enabled = started.thread.daybreak_enabled.unwrap_or(false);
-            register_background_thread(app_event_tx, started.thread, task_tools_available).await?;
+            register_background_thread_with_lineage(
+                app_event_tx,
+                started.thread,
+                task_tools_available,
+                Some(lineage),
+            )
+            .await?;
             let cyber_access_program = background_turn_program(
                 &features,
                 &handle,
@@ -623,7 +657,11 @@ async fn execute_inner(
                 cyber_access_program,
             )
             .await?;
-            Ok(json!({"threadId": thread_id}))
+            Ok(json!({
+                "threadId": thread_id,
+                "mikodexParentThreadId": params.thread_id,
+                "mikodexCreatedBy": created_by.as_str()
+            }))
         }
         "fork_thread" => {
             let arguments: ForkArguments = parse_arguments(params.arguments)?;
@@ -1193,8 +1231,23 @@ fn same_thread_id(first: &str, second: &str) -> bool {
 
 async fn register_background_thread(
     app_event_tx: Option<&AppEventSender>,
+    thread: Thread,
+    task_tools_available: bool,
+) -> Result<(), String> {
+    register_background_thread_with_lineage(
+        app_event_tx,
+        thread,
+        task_tools_available,
+        None,
+    )
+    .await
+}
+
+async fn register_background_thread_with_lineage(
+    app_event_tx: Option<&AppEventSender>,
     mut thread: Thread,
     task_tools_available: bool,
+    lineage: Option<TaskLineageMetadata>,
 ) -> Result<(), String> {
     if let Some(app_event_tx) = app_event_tx {
         thread.turns.clear();
@@ -1202,6 +1255,7 @@ async fn register_background_thread(
         app_event_tx.send(AppEvent::DynamicToolThreadStarted {
             thread,
             task_tools_available,
+            lineage,
             registered,
         });
         registration
@@ -1365,7 +1419,8 @@ async fn background_turn_program(
         .map(|program| program.map(Into::into))
 }
 
-fn thread_summary(thread: &Thread) -> Value {
+fn thread_summary(thread: &Thread, task_lineage: &TaskLineageStore) -> Value {
+    let lineage = task_lineage.metadata_for(&thread.id);
     json!({
         "id": thread.id,
         "kind": "codex",
@@ -1379,7 +1434,10 @@ fn thread_summary(thread: &Thread) -> Value {
             ThreadStatus::Active { .. } => "active",
         },
         "cwd": thread.cwd,
-        "updatedAt": thread.updated_at
+        "updatedAt": thread.updated_at,
+        "parentThreadId": thread.parent_thread_id,
+        "mikodexParentThreadId": lineage.as_ref().map(|metadata| metadata.parent_thread_id.as_str()),
+        "mikodexCreatedBy": lineage.map(|metadata| metadata.created_by.as_str())
     })
 }
 

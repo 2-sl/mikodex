@@ -13,6 +13,9 @@ state with an installed Codex.
   service identifiers retain Codex naming where compatibility requires it.
 - **Agent Command Center sidebar.** In the default layout, the Agent Command Center stays pinned in a
   left sidebar while the selected agent session appears in the main chat area.
+- **Hierarchical tasks.** Use `/task <instruction>` to start a persistent child task
+  under the current task. Agent-created `create_thread` tasks are also shown as
+  descendants, with tree connectors and creator labels in the Agent Command Center.
 - **Command reference sidebar.** In the default layout, a right sidebar lists available slash commands
   with short descriptions when the terminal is wide enough (120 columns or
   more).

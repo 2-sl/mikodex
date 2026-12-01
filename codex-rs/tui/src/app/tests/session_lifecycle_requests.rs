@@ -3739,6 +3739,7 @@ fn spawn_approved_task_tool_call(
             features,
             status_updates,
             Some(&app_event_tx),
+            crate::task_lineage::TaskLineageStore::default(),
         )
         .await;
         app_event_tx.send(AppEvent::DynamicToolCallCompleted {
@@ -4494,6 +4495,7 @@ async fn local_daemon_registers_approval_gated_mcp_tools_for_both_start_paths_sc
         thread,
         task_tools_available,
         registered,
+        ..
     } = registration
     else {
         panic!("expected the MCP-created task to register")
@@ -5049,6 +5051,7 @@ async fn check_dynamic_tool_requests(
         thread,
         task_tools_available,
         registered,
+        ..
     } = registration
     else {
         panic!("expected background task registration before its first turn: {registration:?}")
@@ -5062,6 +5065,7 @@ async fn check_dynamic_tool_requests(
         AppEvent::DynamicToolThreadStarted {
             thread,
             task_tools_available,
+            lineage: None,
             registered,
         },
     ))
@@ -5170,6 +5174,7 @@ async fn check_dynamic_tool_requests(
         thread,
         task_tools_available,
         registered,
+        ..
     } = tokio::time::timeout(std::time::Duration::from_secs(/*secs*/ 5), events.recv())
         .await?
         .expect("follow-up task registration event")
@@ -5184,6 +5189,7 @@ async fn check_dynamic_tool_requests(
         AppEvent::DynamicToolThreadStarted {
             thread,
             task_tools_available,
+            lineage: None,
             registered,
         },
     ))
@@ -5716,6 +5722,7 @@ async fn remote_legacy_history_start_negotiates_once_for_resume_and_fork() -> Re
         app.config.features.get().clone(),
         status_updates,
         /*app_event_tx*/ None,
+        crate::task_lineage::TaskLineageStore::default(),
     )
     .await;
     assert!(response.success, "{response:?}");

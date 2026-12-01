@@ -3,6 +3,29 @@ use crate::app_event::TuiPreference;
 use crate::chatwidget::tests::make_chatwidget_manual_with_sender;
 use crate::empty_state_animation::EmptyStateAnimation;
 use crate::slash_command::SlashCommand;
+use codex_protocol::ThreadId;
+
+#[tokio::test]
+async fn mikodex_task_command_uses_current_thread_as_parent() {
+    let (mut chat, _sender, mut events, _ops) = make_chatwidget_manual_with_sender().await;
+    let parent_thread_id = ThreadId::new();
+    chat.thread_id = Some(parent_thread_id);
+
+    chat.handle_slash_command_with_args_dispatch(
+        SlashCommand::Task,
+        "Review the sidebar".to_string(),
+        Vec::new(),
+    );
+
+    let event = events.try_recv().expect("child task request");
+    assert!(matches!(
+        event,
+        AppEvent::CreateMikodexChildTask {
+            parent_thread_id: event_parent,
+            prompt,
+        } if event_parent == parent_thread_id && prompt == "Review the sidebar"
+    ));
+}
 
 #[tokio::test]
 async fn mikodex_render_and_sidebar_commands_dispatch_saved_preferences() {

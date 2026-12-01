@@ -419,6 +419,9 @@ impl ChatWidget {
             SlashCommand::New => {
                 self.show_session_checkout_picker(ManagedWorktreeMode::New, /*name*/ None);
             }
+            SlashCommand::Task => {
+                self.add_error_message("Usage: /task <instruction>".to_string());
+            }
             SlashCommand::Archive => {
                 if self.active_side_conversation {
                     if let Some(target) = self.thread_id {
@@ -1152,6 +1155,22 @@ impl ChatWidget {
                     Some(trimmed.to_string()),
                 );
             }
+            SlashCommand::Task => {
+                let prompt = trimmed.trim();
+                if prompt.is_empty() {
+                    self.add_error_message("Usage: /task <instruction>".to_string());
+                } else if let Some(parent_thread_id) = self.thread_id {
+                    self.app_event_tx.send(AppEvent::CreateMikodexChildTask {
+                        parent_thread_id,
+                        prompt: prompt.to_string(),
+                    });
+                } else {
+                    self.add_error_message(
+                        "A child task can only be created after the current thread has started."
+                            .to_string(),
+                    );
+                }
+            }
             SlashCommand::Plan if !trimmed.is_empty() => {
                 let plan_available = self.apply_plan_slash_command();
                 let mut user_message = self.prepared_inline_user_message(
@@ -1739,6 +1758,7 @@ impl ChatWidget {
             | SlashCommand::Clear
             | SlashCommand::Resume
             | SlashCommand::Fork
+            | SlashCommand::Task
             | SlashCommand::Init
             | SlashCommand::Compact
             | SlashCommand::Review

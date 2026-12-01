@@ -895,6 +895,7 @@ impl AppServerSession {
                 status_updates,
                 worktrees,
                 sidebar_backend,
+                crate::task_lineage::TaskLineageStore::new(config.codex_home.as_path()),
             )
             .await?,
         );
