@@ -4128,6 +4128,22 @@ impl App {
             AppEvent::SaveConfigPreference(preference) => {
                 self.save_config_preference(tui, preference).await;
             }
+            AppEvent::OpenPanelLayoutEditor => {
+                let expression = self
+                    .local_settings
+                    .tui
+                    .sidebar
+                    .layout
+                    .as_deref()
+                    .filter(|value| !value.trim().is_empty());
+                let editor = crate::app::panel_layout::PanelLayoutEditor::new(
+                    expression,
+                    self.chat_widget.side_conversation_active(),
+                );
+                let _ = tui.enter_alt_screen();
+                self.overlay = Some(Overlay::PanelLayoutEditor(editor));
+                tui.frame_requester().schedule_frame();
+            }
             AppEvent::UpdateTuiPreference(preference) => {
                 let saved_message = match &preference {
                     crate::app_event::TuiPreference::RenderTables(enabled) => format!(

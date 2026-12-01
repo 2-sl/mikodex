@@ -1,6 +1,9 @@
+use crossterm::event::{KeyCode, KeyEventKind, MouseButton, MouseEventKind};
 use ratatui::buffer::Buffer;
-use ratatui::layout::Rect;
-use ratatui::style::Style;
+use ratatui::layout::{Constraint, Direction, Layout, Rect};
+use ratatui::style::{Color, Modifier, Style};
+use ratatui::text::Line;
+use ratatui::widgets::{Block, Clear, Paragraph, Widget};
 use std::collections::HashSet;
 
 const MAX_EXPRESSION_BYTES: usize = 512;
@@ -29,6 +32,31 @@ impl Panel {
             Self::SideSession => "side-session",
         }
     }
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Main => "Main conversation",
+            Self::AgentCommandCenter => "Agent Command Center",
+            Self::CommandList => "Command list",
+            Self::SideSession => "Side session",
+        }
+    }
+
+    fn index(self) -> usize {
+        match self {
+            Self::Main => 0,
+            Self::AgentCommandCenter => 1,
+            Self::CommandList => 2,
+            Self::SideSession => 3,
+        }
+    }
+
+    const ALL: [Self; 4] = [
+        Self::Main,
+        Self::AgentCommandCenter,
+        Self::CommandList,
+        Self::SideSession,
+    ];
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -558,6 +586,721 @@ fn minimum_extent(node: &Node, axis: Axis) -> usize {
     }
 }
 
+const DEFAULT_LAYOUT_EXPRESSION: &str = "columns(agent-command-center,main,command-list)";
+const SIDE_SESSION_LAYOUT_EXPRESSION: &str =
+    "columns(agent-command-center,rows(main,side-session),command-list)";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum DropPlacement {
+    Left,
+    Right,
+    Top,
+    Bottom,
+    Swap,
+}
+
+impl DropPlacement {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Left => "left",
+            Self::Right => "right",
+            Self::Top => "above",
+            Self::Bottom => "below",
+            Self::Swap => "swap",
+        }
+    }
+}
+
+#[derive(Clone)]
+struct DividerDrag {
+    tree: Node,
+    area: Rect,
+    separator: Separator,
+    origin: u16,
+}
+
+pub(crate) struct PanelLayoutEditor {
+    tree: Node,
+    done: bool,
+    result: Option<String>,
+    selected: Panel,
+    dragging: Option<Panel>,
+    divider_drag: Option<DividerDrag>,
+    drop_hint: Option<(Panel, DropPlacement)>,
+    preview_area: Rect,
+    palette_area: Rect,
+    pane_areas: [Rect; 4],
+    palette_areas: [Rect; 4],
+    separators: [Separator; 3],
+    separator_count: usize,
+    buttons: [Rect; 3],
+}
+
+impl PanelLayoutEditor {
+    pub(crate) fn new(expression: Option<&str>, include_side_session: bool) -> Self {
+        let fallback = if include_side_session {
+            SIDE_SESSION_LAYOUT_EXPRESSION
+        } else {
+            DEFAULT_LAYOUT_EXPRESSION
+        };
+        let expression = expression
+            .map(str::trim)
+            .map(|value| value.strip_prefix("v1:").unwrap_or(value))
+            .filter(|value| !value.is_empty())
+            .unwrap_or(fallback);
+        let tree = parse(expression)
+            .or_else(|_| parse(fallback))
+            .expect("built-in panel layouts are valid");
+        Self {
+            tree,
+            done: false,
+            result: None,
+            selected: Panel::Main,
+            dragging: None,
+            divider_drag: None,
+            drop_hint: None,
+            preview_area: Rect::default(),
+            palette_area: Rect::default(),
+            pane_areas: [Rect::default(); 4],
+            palette_areas: [Rect::default(); 4],
+            separators: [Separator::default(); 3],
+            separator_count: 0,
+            buttons: [Rect::default(); 3],
+        }
+    }
+
+    pub(crate) fn is_done(&self) -> bool {
+        self.done
+    }
+
+    pub(crate) fn take_result(&mut self) -> Option<String> {
+        self.result.take()
+    }
+
+    pub(crate) fn handle_event(
+        &mut self,
+        tui: &mut crate::tui::Tui,
+        event: crate::tui::TuiEvent,
+    ) -> std::io::Result<()> {
+        match event {
+            crate::tui::TuiEvent::Key(key) => self.handle_key(key),
+            crate::tui::TuiEvent::Mouse(mouse) => {
+                self.handle_mouse(mouse.kind, mouse.column, mouse.row);
+            }
+            crate::tui::TuiEvent::Draw
+            | crate::tui::TuiEvent::Resume
+            | crate::tui::TuiEvent::Resize(_)
+            | crate::tui::TuiEvent::FocusGained => {
+                tui.draw(u16::MAX, |frame| self.render(frame.area(), frame.buffer))?;
+            }
+            crate::tui::TuiEvent::FocusLost => {
+                self.dragging = None;
+                self.divider_drag = None;
+                self.drop_hint = None;
+            }
+            crate::tui::TuiEvent::Paste(_) => {}
+        }
+        tui.frame_requester().schedule_frame();
+        Ok(())
+    }
+
+    fn render(&mut self, area: Rect, buf: &mut Buffer) {
+        Clear.render(area, buf);
+        let outer = Block::bordered()
+            .title(" Mikodex panel layout editor ")
+            .border_style(Style::default().fg(Color::Cyan));
+        let inner = outer.inner(area);
+        outer.render(area, buf);
+        if inner.width < 30 || inner.height < 8 {
+            Paragraph::new("Enlarge the terminal to edit panel layouts.").render(inner, buf);
+            return;
+        }
+
+        let sections = Layout::default()
+            .direction(Direction::Vertical)
+            .constraints([
+                Constraint::Length(2),
+                Constraint::Min(4),
+                Constraint::Length(3),
+            ])
+            .split(inner);
+        Paragraph::new(vec![
+            Line::from("Drag pane headers toward an edge to split; center drop swaps panes."),
+            Line::from("Drag dividers to resize. Tab/arrows select and move; Enter saves; Esc cancels; R resets."),
+        ])
+        .render(sections[0], buf);
+        let columns = Layout::default()
+            .direction(Direction::Horizontal)
+            .constraints([Constraint::Percentage(74), Constraint::Percentage(26)])
+            .split(sections[1]);
+
+        let preview_block = Block::bordered()
+            .title(" Preview ")
+            .border_style(Style::default().fg(Color::DarkGray));
+        self.preview_area = preview_block.inner(columns[0]);
+        preview_block.render(columns[0], buf);
+        let palette_block = Block::bordered()
+            .title(" Unplaced panes ")
+            .border_style(Style::default().fg(Color::DarkGray));
+        let palette_inner = palette_block.inner(columns[1]);
+        palette_block.render(columns[1], buf);
+        self.palette_area = columns[1];
+        self.palette_areas = [Rect::default(); 4];
+
+        let layout = resolve(
+            &format_node(&self.tree),
+            self.preview_area,
+            true,
+            true,
+            true,
+        )
+        .unwrap_or_default();
+        self.pane_areas = [
+            layout.main,
+            layout.agent_command_center,
+            layout.command_list,
+            layout.side_session,
+        ];
+        self.separators = layout.separators;
+        self.separator_count = layout.separator_count;
+        for panel in Panel::ALL {
+            if !contains_panel(&self.tree, panel) {
+                continue;
+            }
+            let pane = self.pane_areas[panel.index()];
+            if pane.is_empty() {
+                continue;
+            }
+            let drop_placement = self
+                .drop_hint
+                .filter(|(target, _)| *target == panel)
+                .map(|(_, placement)| placement);
+            let color = if drop_placement.is_some() {
+                Color::Green
+            } else if self.selected == panel {
+                Color::Yellow
+            } else {
+                Color::White
+            };
+            let title = drop_placement.map_or_else(
+                || format!(" {} ", panel.label()),
+                |placement| format!(" {} ? drop {} ", panel.label(), placement.label()),
+            );
+            Paragraph::new(panel.label())
+                .block(
+                    Block::bordered()
+                        .title(title)
+                        .border_style(Style::default().fg(color)),
+                )
+                .style(if self.selected == panel {
+                    Style::default().add_modifier(Modifier::BOLD)
+                } else {
+                    Style::default()
+                })
+                .render(pane, buf);
+        }
+        draw_separators(
+            buf,
+            &self.separators[..self.separator_count],
+            Style::default().fg(Color::DarkGray),
+        );
+
+        let unplaced = Panel::ALL
+            .into_iter()
+            .filter(|panel| !contains_panel(&self.tree, *panel))
+            .collect::<Vec<_>>();
+        if unplaced.is_empty() {
+            Paragraph::new("Drag a pane here or select one and press Delete to remove it.")
+                .render(palette_inner, buf);
+        } else {
+            Paragraph::new("Drag into preview to add.").render(
+                Rect::new(
+                    palette_inner.x,
+                    palette_inner.y,
+                    palette_inner.width,
+                    1.min(palette_inner.height),
+                ),
+                buf,
+            );
+            let list_area = Rect::new(
+                palette_inner.x,
+                palette_inner.y.saturating_add(1),
+                palette_inner.width,
+                palette_inner.height.saturating_sub(1),
+            );
+            let slots = Layout::default()
+                .direction(Direction::Vertical)
+                .constraints(vec![Constraint::Length(4); unplaced.len()])
+                .split(list_area);
+            for (panel, slot) in unplaced.into_iter().zip(slots.iter()) {
+                let slot = *slot;
+                self.palette_areas[panel.index()] = slot;
+                let color = if self.selected == panel {
+                    Color::Yellow
+                } else {
+                    Color::DarkGray
+                };
+                Block::bordered()
+                    .title(format!(" + {} ", panel.label()))
+                    .border_style(Style::default().fg(color))
+                    .render(slot, buf);
+            }
+        }
+        self.render_buttons(sections[2], buf);
+    }
+
+    fn render_buttons(&mut self, area: Rect, buf: &mut Buffer) {
+        let slots = Layout::default()
+            .direction(Direction::Horizontal)
+            .constraints([
+                Constraint::Length(14),
+                Constraint::Length(14),
+                Constraint::Length(18),
+                Constraint::Min(0),
+            ])
+            .split(area);
+        self.buttons = [slots[0], slots[1], slots[2]];
+        for (slot, label, color) in [
+            (slots[0], " Save ", Color::Green),
+            (slots[1], " Cancel ", Color::White),
+            (slots[2], " Reset to default ", Color::Red),
+        ] {
+            Paragraph::new(label)
+                .block(Block::bordered().border_style(Style::default().fg(color)))
+                .style(Style::default().add_modifier(Modifier::BOLD))
+                .render(slot, buf);
+        }
+    }
+
+    fn handle_key(&mut self, key: crossterm::event::KeyEvent) {
+        if !matches!(key.kind, KeyEventKind::Press | KeyEventKind::Repeat) {
+            return;
+        }
+        match key.code {
+            KeyCode::Esc => self.cancel(),
+            KeyCode::Enter => self.save(),
+            KeyCode::Char('r') | KeyCode::Char('R') => self.reset(),
+            KeyCode::Delete | KeyCode::Backspace => {
+                remove_panel(&mut self.tree, self.selected);
+            }
+            KeyCode::Tab => self.cycle_selection(true),
+            KeyCode::BackTab => self.cycle_selection(false),
+            KeyCode::Left => self.move_selected(DropPlacement::Left),
+            KeyCode::Right => self.move_selected(DropPlacement::Right),
+            KeyCode::Up => self.move_selected(DropPlacement::Top),
+            KeyCode::Down => self.move_selected(DropPlacement::Bottom),
+            _ => {}
+        }
+    }
+
+    fn handle_mouse(&mut self, kind: MouseEventKind, x: u16, y: u16) {
+        match kind {
+            MouseEventKind::Down(MouseButton::Left) => {
+                if contains_point(self.buttons[0], x, y) {
+                    self.save();
+                    return;
+                }
+                if contains_point(self.buttons[1], x, y) {
+                    self.cancel();
+                    return;
+                }
+                if contains_point(self.buttons[2], x, y) {
+                    self.reset();
+                    return;
+                }
+                if let Some(separator) = self.separator_at(x, y) {
+                    self.divider_drag = Some(DividerDrag {
+                        tree: self.tree.clone(),
+                        area: self.preview_area,
+                        separator,
+                        origin: if separator.axis == Axis::Columns {
+                            x
+                        } else {
+                            y
+                        },
+                    });
+                    return;
+                }
+                if let Some(panel) = self.panel_at(x, y) {
+                    self.selected = panel;
+                    self.dragging = Some(panel);
+                } else if let Some(panel) = self.palette_panel_at(x, y) {
+                    self.selected = panel;
+                    self.dragging = Some(panel);
+                }
+            }
+            MouseEventKind::Drag(MouseButton::Left) => {
+                if let Some(drag) = self.divider_drag.clone() {
+                    self.resize_from_drag(&drag, x, y);
+                } else if let Some(source) = self.dragging {
+                    self.drop_hint = self.panel_at(x, y).and_then(|target| {
+                        (target != source).then(|| {
+                            (
+                                target,
+                                drop_placement(self.pane_areas[target.index()], x, y),
+                            )
+                        })
+                    });
+                }
+            }
+            MouseEventKind::Up(MouseButton::Left) => {
+                if let Some(drag) = self.divider_drag.take() {
+                    self.resize_from_drag(&drag, x, y);
+                } else if let Some(source) = self.dragging.take() {
+                    if let Some(target) = self.panel_at(x, y) {
+                        if target != source {
+                            let placement = drop_placement(self.pane_areas[target.index()], x, y);
+                            place_panel(&mut self.tree, source, target, placement);
+                        }
+                    } else if contains_point(self.palette_area, x, y) {
+                        remove_panel(&mut self.tree, source);
+                    }
+                }
+                self.drop_hint = None;
+            }
+            _ => {}
+        }
+    }
+
+    fn resize_from_drag(&mut self, drag: &DividerDrag, x: u16, y: u16) {
+        let coordinate = if drag.separator.axis == Axis::Columns {
+            x
+        } else {
+            y
+        };
+        let delta = i32::from(coordinate) - i32::from(drag.origin);
+        let mut tree = drag.tree.clone();
+        if resize_divider(&mut tree, drag.area, drag.separator, delta) {
+            self.tree = tree;
+        }
+    }
+
+    fn panel_at(&self, x: u16, y: u16) -> Option<Panel> {
+        Panel::ALL
+            .into_iter()
+            .find(|panel| contains_point(self.pane_areas[panel.index()], x, y))
+    }
+
+    fn palette_panel_at(&self, x: u16, y: u16) -> Option<Panel> {
+        Panel::ALL
+            .into_iter()
+            .find(|panel| contains_point(self.palette_areas[panel.index()], x, y))
+    }
+
+    fn separator_at(&self, x: u16, y: u16) -> Option<Separator> {
+        self.separators[..self.separator_count]
+            .iter()
+            .copied()
+            .find(|separator| contains_point(separator.area, x, y))
+    }
+
+    fn save(&mut self) {
+        if let Ok(layout) = normalize(&format_node(&self.tree)) {
+            self.result = Some(layout);
+            self.done = true;
+        }
+    }
+
+    fn cancel(&mut self) {
+        self.result = None;
+        self.done = true;
+    }
+
+    fn reset(&mut self) {
+        self.result = Some(String::new());
+        self.done = true;
+    }
+
+    fn cycle_selection(&mut self, forward: bool) {
+        let index = self.selected.index();
+        self.selected = Panel::ALL[if forward {
+            (index + 1) % Panel::ALL.len()
+        } else {
+            (index + Panel::ALL.len() - 1) % Panel::ALL.len()
+        }];
+    }
+
+    fn move_selected(&mut self, placement: DropPlacement) {
+        if !contains_panel(&self.tree, self.selected) {
+            if let Some(target) = Panel::ALL
+                .into_iter()
+                .find(|panel| contains_panel(&self.tree, *panel))
+            {
+                place_panel(&mut self.tree, self.selected, target, placement);
+            }
+            return;
+        }
+        let current = self.pane_areas[self.selected.index()];
+        let center = (
+            i32::from(current.x) + i32::from(current.width) / 2,
+            i32::from(current.y) + i32::from(current.height) / 2,
+        );
+        let target = Panel::ALL
+            .into_iter()
+            .filter(|panel| *panel != self.selected && contains_panel(&self.tree, *panel))
+            .filter_map(|panel| {
+                let area = self.pane_areas[panel.index()];
+                if area.is_empty() {
+                    return None;
+                }
+                let point = (
+                    i32::from(area.x) + i32::from(area.width) / 2,
+                    i32::from(area.y) + i32::from(area.height) / 2,
+                );
+                let in_direction = match placement {
+                    DropPlacement::Left => point.0 < center.0,
+                    DropPlacement::Right => point.0 > center.0,
+                    DropPlacement::Top => point.1 < center.1,
+                    DropPlacement::Bottom => point.1 > center.1,
+                    DropPlacement::Swap => false,
+                };
+                in_direction.then_some((
+                    panel,
+                    (point.0 - center.0).abs() + (point.1 - center.1).abs(),
+                ))
+            })
+            .min_by_key(|(_, distance)| *distance)
+            .map(|(panel, _)| panel);
+        if let Some(target) = target {
+            place_panel(&mut self.tree, self.selected, target, placement);
+        }
+    }
+}
+
+fn contains_point(area: Rect, x: u16, y: u16) -> bool {
+    !area.is_empty() && x >= area.x && x < area.right() && y >= area.y && y < area.bottom()
+}
+
+fn drop_placement(area: Rect, x: u16, y: u16) -> DropPlacement {
+    if area.is_empty() {
+        return DropPlacement::Right;
+    }
+    let local_x = x.saturating_sub(area.x);
+    let local_y = y.saturating_sub(area.y);
+    let edge_x = local_x.min(area.width.saturating_sub(1).saturating_sub(local_x));
+    let edge_y = local_y.min(area.height.saturating_sub(1).saturating_sub(local_y));
+    let horizontal = u32::from(edge_x) * 4 < u32::from(area.width)
+        && u32::from(edge_x) * u32::from(area.height) <= u32::from(edge_y) * u32::from(area.width);
+    let vertical = u32::from(edge_y) * 4 < u32::from(area.height);
+    if horizontal {
+        if local_x < area.width / 2 {
+            DropPlacement::Left
+        } else {
+            DropPlacement::Right
+        }
+    } else if vertical {
+        if local_y < area.height / 2 {
+            DropPlacement::Top
+        } else {
+            DropPlacement::Bottom
+        }
+    } else {
+        DropPlacement::Swap
+    }
+}
+
+fn contains_panel(node: &Node, panel: Panel) -> bool {
+    match node {
+        Node::Pane(found) => *found == panel,
+        Node::Split { children, .. } => children
+            .iter()
+            .any(|child| contains_panel(&child.node, panel)),
+    }
+}
+
+fn without_panel(node: Node, panel: Panel) -> Option<Node> {
+    match node {
+        Node::Pane(found) => (found != panel).then_some(Node::Pane(found)),
+        Node::Split { axis, children } => {
+            let children = children
+                .into_iter()
+                .filter_map(|child| {
+                    without_panel(child.node, panel).map(|node| WeightedNode {
+                        weight: child.weight,
+                        node,
+                    })
+                })
+                .collect::<Vec<_>>();
+            match children.len() {
+                0 => None,
+                1 => children.into_iter().next().map(|child| child.node),
+                _ => Some(Node::Split { axis, children }),
+            }
+        }
+    }
+}
+
+fn remove_panel(node: &mut Node, panel: Panel) -> bool {
+    if panel == Panel::Main || !contains_panel(node, panel) {
+        return false;
+    }
+    let Some(updated) = without_panel(node.clone(), panel) else {
+        return false;
+    };
+    *node = updated;
+    true
+}
+
+fn place_panel(node: &mut Node, source: Panel, target: Panel, placement: DropPlacement) -> bool {
+    if source == target || !contains_panel(node, target) {
+        return false;
+    }
+    let placed = contains_panel(node, source);
+    if placement == DropPlacement::Swap && placed {
+        swap_panel_nodes(node, source, target);
+        return true;
+    }
+    let mut base = if placed {
+        let Some(base) = without_panel(node.clone(), source) else {
+            return false;
+        };
+        base
+    } else {
+        node.clone()
+    };
+    let placement = if placement == DropPlacement::Swap {
+        DropPlacement::Right
+    } else {
+        placement
+    };
+    if !replace_target(&mut base, target, source, placement) || parse(&format_node(&base)).is_err()
+    {
+        return false;
+    }
+    *node = base;
+    true
+}
+
+fn swap_panel_nodes(node: &mut Node, first: Panel, second: Panel) {
+    match node {
+        Node::Pane(panel) => {
+            if *panel == first {
+                *panel = second;
+            } else if *panel == second {
+                *panel = first;
+            }
+        }
+        Node::Split { children, .. } => {
+            for child in children {
+                swap_panel_nodes(&mut child.node, first, second);
+            }
+        }
+    }
+}
+
+fn replace_target(node: &mut Node, target: Panel, source: Panel, placement: DropPlacement) -> bool {
+    match node {
+        Node::Pane(panel) if *panel == target => {
+            let (axis, source_first) = match placement {
+                DropPlacement::Left => (Axis::Columns, true),
+                DropPlacement::Right | DropPlacement::Swap => (Axis::Columns, false),
+                DropPlacement::Top => (Axis::Rows, true),
+                DropPlacement::Bottom => (Axis::Rows, false),
+            };
+            let children = if source_first {
+                vec![
+                    WeightedNode {
+                        weight: 1,
+                        node: Node::Pane(source),
+                    },
+                    WeightedNode {
+                        weight: 1,
+                        node: Node::Pane(target),
+                    },
+                ]
+            } else {
+                vec![
+                    WeightedNode {
+                        weight: 1,
+                        node: Node::Pane(target),
+                    },
+                    WeightedNode {
+                        weight: 1,
+                        node: Node::Pane(source),
+                    },
+                ]
+            };
+            *node = Node::Split { axis, children };
+            true
+        }
+        Node::Pane(_) => false,
+        Node::Split { children, .. } => children
+            .iter_mut()
+            .any(|child| replace_target(&mut child.node, target, source, placement)),
+    }
+}
+
+fn resize_divider(node: &mut Node, area: Rect, target: Separator, delta: i32) -> bool {
+    let Node::Split { axis, children } = node else {
+        return false;
+    };
+    let extent = if *axis == Axis::Columns {
+        area.width
+    } else {
+        area.height
+    };
+    let count = children.len().saturating_sub(1) as u16;
+    let sizes = allocate(extent.saturating_sub(count), children, *axis);
+    let mut offset = 0u16;
+    for index in 0..children.len() {
+        let size = sizes[index];
+        let child_area = if *axis == Axis::Columns {
+            Rect::new(area.x.saturating_add(offset), area.y, size, area.height)
+        } else {
+            Rect::new(area.x, area.y.saturating_add(offset), area.width, size)
+        };
+        if index + 1 < children.len() {
+            let separator_area = if *axis == Axis::Columns {
+                Rect::new(
+                    area.x.saturating_add(offset).saturating_add(size),
+                    area.y,
+                    1,
+                    area.height,
+                )
+            } else {
+                Rect::new(
+                    area.x,
+                    area.y.saturating_add(offset).saturating_add(size),
+                    area.width,
+                    1,
+                )
+            };
+            if *axis == target.axis && separator_area == target.area {
+                let pair_total = usize::from(sizes[index]) + usize::from(sizes[index + 1]);
+                let min_first = minimum_extent(&children[index].node, *axis);
+                let min_second = minimum_extent(&children[index + 1].node, *axis);
+                if min_first + min_second > pair_total {
+                    return false;
+                }
+                let first = (i32::from(sizes[index]) + delta).clamp(
+                    min_first as i32,
+                    pair_total.saturating_sub(min_second) as i32,
+                ) as usize;
+                let mut resized = sizes
+                    .iter()
+                    .map(|size| usize::from(*size))
+                    .collect::<Vec<_>>();
+                resized[index] = first;
+                resized[index + 1] = pair_total - first;
+                let max = resized.iter().copied().max().unwrap_or(1).max(1) as u64;
+                for (child, size) in children.iter_mut().zip(resized) {
+                    child.weight =
+                        ((size.saturating_mul(1000) as u64 + max / 2) / max).clamp(1, 1000) as u32;
+                }
+                return true;
+            }
+        }
+        if resize_divider(&mut children[index].node, child_area, target, delta) {
+            return true;
+        }
+        offset = offset.saturating_add(size);
+        if index + 1 < children.len() {
+            offset = offset.saturating_add(1);
+        }
+    }
+    false
+}
+
 #[cfg(test)]
 mod mikodex_panel_layout_tests {
     use super::*;
@@ -624,6 +1367,153 @@ mod mikodex_panel_layout_tests {
         assert!(!restored.agent_command_center.is_empty());
         assert!(!restored.side_session.is_empty());
         assert!(!restored.command_list.is_empty());
+    }
+
+    #[test]
+    fn mikodex_layout_editor_adds_optional_panels_and_supports_nested_splits() {
+        let mut tree = parse(DEFAULT_LAYOUT_EXPRESSION).expect("default layout");
+        assert!(place_panel(
+            &mut tree,
+            Panel::SideSession,
+            Panel::Main,
+            DropPlacement::Bottom,
+        ));
+        assert_eq!(
+            normalize(&format_node(&tree)).expect("valid editor tree"),
+            "v1:columns(agent-command-center,rows(main,side-session),command-list)"
+        );
+    }
+
+    #[test]
+    fn mikodex_layout_editor_mouse_drag_splits_a_pane_and_resizes_a_divider() {
+        let mut editor = PanelLayoutEditor::new(None, false);
+        editor.preview_area = Rect::new(0, 0, 101, 30);
+        let initial = resolve(
+            &format_node(&editor.tree),
+            editor.preview_area,
+            true,
+            true,
+            true,
+        )
+        .expect("initial preview");
+        editor.pane_areas = [
+            initial.main,
+            initial.agent_command_center,
+            initial.command_list,
+            initial.side_session,
+        ];
+
+        editor.handle_mouse(MouseEventKind::Down(MouseButton::Left), 5, 5);
+        editor.handle_mouse(MouseEventKind::Drag(MouseButton::Left), 50, 29);
+        assert_eq!(editor.drop_hint, Some((Panel::Main, DropPlacement::Bottom)));
+        editor.handle_mouse(MouseEventKind::Up(MouseButton::Left), 50, 29);
+        assert_eq!(
+            format_node(&editor.tree),
+            "columns(rows(main,agent-command-center),command-list)"
+        );
+
+        let arranged = resolve(
+            &format_node(&editor.tree),
+            editor.preview_area,
+            true,
+            true,
+            true,
+        )
+        .expect("arranged preview");
+        editor.pane_areas = [
+            arranged.main,
+            arranged.agent_command_center,
+            arranged.command_list,
+            arranged.side_session,
+        ];
+        editor.separators = arranged.separators;
+        editor.separator_count = arranged.separator_count;
+        let divider = editor.separators[..editor.separator_count]
+            .iter()
+            .copied()
+            .find(|separator| separator.axis == Axis::Columns)
+            .expect("outer column divider");
+        editor.handle_mouse(MouseEventKind::Down(MouseButton::Left), divider.area.x, 5);
+        editor.handle_mouse(
+            MouseEventKind::Drag(MouseButton::Left),
+            divider.area.x + 10,
+            5,
+        );
+        editor.handle_mouse(
+            MouseEventKind::Up(MouseButton::Left),
+            divider.area.x + 10,
+            5,
+        );
+        let resized = resolve(
+            &format_node(&editor.tree),
+            editor.preview_area,
+            true,
+            true,
+            true,
+        )
+        .expect("resized preview");
+        assert_eq!(resized.command_list.x, 61);
+        assert_eq!(resized.command_list.width, 40);
+    }
+
+    #[test]
+    fn mikodex_layout_editor_center_drop_swaps_and_main_cannot_be_removed() {
+        let mut tree = parse(DEFAULT_LAYOUT_EXPRESSION).expect("default layout");
+        assert!(place_panel(
+            &mut tree,
+            Panel::AgentCommandCenter,
+            Panel::Main,
+            DropPlacement::Swap,
+        ));
+        assert_eq!(
+            format_node(&tree),
+            "columns(main,agent-command-center,command-list)"
+        );
+        assert!(!remove_panel(&mut tree, Panel::Main));
+        assert!(remove_panel(&mut tree, Panel::AgentCommandCenter));
+        assert_eq!(
+            normalize(&format_node(&tree)).expect("main remains valid"),
+            "v1:columns(main,command-list)"
+        );
+    }
+
+    #[test]
+    fn mikodex_layout_editor_divider_drag_updates_relative_weights() {
+        let mut tree = parse("columns(main,command-list)").expect("two-pane layout");
+        let area = Rect::new(0, 0, 101, 20);
+        let initial = resolve(&format_node(&tree), area, true, true, true).expect("resolved");
+        assert!(resize_divider(&mut tree, area, initial.separators[0], 10,));
+        let resized = resolve(&format_node(&tree), area, true, true, true).expect("resized");
+        assert_eq!(resized.main.width, 60);
+        assert_eq!(resized.command_list.x, 61);
+        assert_eq!(resized.command_list.width, 40);
+    }
+
+    #[test]
+    fn mikodex_layout_editor_save_cancel_and_reset_have_distinct_results() {
+        let mut saved = PanelLayoutEditor::new(None, false);
+        assert!(place_panel(
+            &mut saved.tree,
+            Panel::SideSession,
+            Panel::Main,
+            DropPlacement::Bottom,
+        ));
+        saved.save();
+        assert!(saved.is_done());
+        assert_eq!(
+            saved.take_result().as_deref(),
+            Some("v1:columns(agent-command-center,rows(main,side-session),command-list)")
+        );
+
+        let mut cancelled = PanelLayoutEditor::new(None, false);
+        cancelled.cancel();
+        assert!(cancelled.is_done());
+        assert_eq!(cancelled.take_result(), None);
+
+        let mut reset = PanelLayoutEditor::new(Some("columns(main,command-list)"), false);
+        reset.reset();
+        assert!(reset.is_done());
+        assert_eq!(reset.take_result().as_deref(), Some(""));
     }
 
     #[test]

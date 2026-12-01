@@ -147,7 +147,7 @@ impl ChatWidget {
                 .unwrap_or("default (Agent Command Center | main | command list)");
             self.add_info_message(
                 format!(
-                    "Panel layout: {current}. Use /layout set <expression> or /layout reset. Panes: main, agent-command-center, command-list, side-session."
+                    "Panel layout: {current}. Use /layout edit, /layout set <expression>, or /layout reset. Panes: main, agent-command-center, command-list, side-session."
                 ),
                 /*hint*/ None,
             );
@@ -156,6 +156,10 @@ impl ChatWidget {
         let mut parts = trimmed.splitn(2, char::is_whitespace);
         let action = parts.next().unwrap_or_default();
         let value = parts.next().unwrap_or_default().trim();
+        if action.eq_ignore_ascii_case("edit") && value.is_empty() {
+            self.app_event_tx.send(AppEvent::OpenPanelLayoutEditor);
+            return;
+        }
         if action.eq_ignore_ascii_case("reset") && value.is_empty() {
             self.app_event_tx.send(AppEvent::UpdateTuiPreference(
                 TuiPreference::PanelLayout(String::new()),
@@ -172,7 +176,7 @@ impl ChatWidget {
             return;
         }
         self.add_error_message(
-            "Usage: /layout [set <expression>|reset]. Use columns(...) and rows(...) with panel names; suffix children with :weight to set their relative size.".to_string(),
+            "Usage: /layout [edit|set <expression>|reset]. Use columns(...) and rows(...) with panel names; suffix children with :weight to set their relative size.".to_string(),
         );
     }
 

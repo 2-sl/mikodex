@@ -140,7 +140,7 @@ Use these commands during a session; each change is saved in your user config an
 - /render cache shows the transcript layout cache limits. Set them with /render cache entries <1-1024> or /render cache memory <1-128>.
 - /sidebar agent-command-center on|off (alias: acc) controls the left Agent Command Center rail.
 - /sidebar command-list on|off (alias: cl) controls the command reference panel. /sidebar shows both settings.
-- /layout shows the saved arrangement. `/layout set <expression>` changes it; `/layout reset` restores the default.
+- /layout shows the saved arrangement. `/layout edit` opens a visual editor with a live preview, drag-and-drop pane placement, and draggable dividers. Save with `Enter`, cancel with `Esc`, or reset with `R`. `/layout set <expression>` changes it directly; `/layout reset` restores the default.
 
 The two panels can be toggled independently. In the default layout the command list requires a wide terminal; a custom layout can place it elsewhere. See [docs/panel-layout.md](docs/panel-layout.md) for the expression syntax and examples.
 
