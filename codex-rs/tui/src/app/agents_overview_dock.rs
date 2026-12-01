@@ -52,6 +52,15 @@ pub(super) struct DockDividerDrag {
     screen: Rect,
 }
 
+#[derive(Clone)]
+pub(super) struct CustomPanelLayoutDrag {
+    separator: Separator,
+    press: u16,
+    screen: Rect,
+    base_expression: String,
+    preview_expression: String,
+}
+
 #[derive(Clone, Copy)]
 pub(super) struct AgentsOverviewDockLayout {
     pub(super) sidebar: Rect,
@@ -130,13 +139,19 @@ pub(super) fn layout(app: &App, viewport: Rect) -> Option<AgentsOverviewDockLayo
     if viewport.width < 3 {
         return None;
     }
-    if let Some(expression) = app
+    let configured_expression = app
         .local_settings
         .tui
         .sidebar
         .layout
         .as_deref()
-        .filter(|layout| !layout.trim().is_empty())
+        .filter(|layout| !layout.trim().is_empty());
+    let expression = app
+        .custom_panel_layout_drag
+        .as_ref()
+        .map(|drag| drag.preview_expression.as_str())
+        .or(configured_expression);
+    if let Some(expression) = expression
         && let Ok(resolved) = panel_layout::resolve(
             expression,
             viewport,
@@ -493,6 +508,7 @@ impl App {
             || self.chat_widget.has_active_modal()
         {
             let dock_drag_cleared = self.agents_overview_dock_drag.take().is_some();
+            let custom_drag_cleared = self.custom_panel_layout_drag.take().is_some();
             let details_drag_cleared =
                 self.agents_overview.details_divider_drag.take().is_some();
             if details_drag_cleared
@@ -500,7 +516,7 @@ impl App {
             {
                 view.set_docked_details_resizing(false);
             }
-            if dock_drag_cleared || details_drag_cleared {
+            if dock_drag_cleared || custom_drag_cleared || details_drag_cleared {
                 tui.frame_requester().schedule_frame();
             }
             return Ok(false);
@@ -545,6 +561,61 @@ impl App {
                     if let Some(view) = self.agents_overview.sidebar_view.as_ref() {
                         view.set_docked_details_resizing(false);
                     }
+                    tui.frame_requester().schedule_frame();
+                    return Ok(false);
+                }
+            }
+        }
+        if let Some(mut drag) = self.custom_panel_layout_drag.clone() {
+            let viewport: Rect = tui.prepare_draw_size()?.into();
+            if viewport != drag.screen {
+                self.custom_panel_layout_drag = None;
+                tui.frame_requester().schedule_frame();
+                return Ok(false);
+            }
+            match mouse.kind {
+                MouseEventKind::Drag(MouseButton::Left) | MouseEventKind::Up(MouseButton::Left) => {
+                    let coordinate = match drag.separator.axis {
+                        panel_layout::Axis::Columns => mouse.column,
+                        panel_layout::Axis::Rows => mouse.row,
+                    };
+                    let delta = i32::from(coordinate) - i32::from(drag.press);
+                    match panel_layout::resize_resolved_divider(
+                        &drag.base_expression,
+                        viewport,
+                        self.local_settings.tui.sidebar.agent_command_center,
+                        self.local_settings.tui.sidebar.command_list,
+                        super::side_pane::side_session_available(self),
+                        drag.separator,
+                        delta,
+                    ) {
+                        Ok(Some(expression)) => drag.preview_expression = expression,
+                        Ok(None) => {}
+                        Err(error) => self.chat_widget.add_error_message(format!(
+                            "Could not resize custom panel layout: {error}"
+                        )),
+                    }
+                    if mouse.kind == MouseEventKind::Up(MouseButton::Left) {
+                        self.custom_panel_layout_drag = None;
+                        if drag.preview_expression != drag.base_expression
+                            && let Err(error) = self
+                                .persist_tui_preference(crate::app_event::TuiPreference::PanelLayout(
+                                    drag.preview_expression,
+                                ))
+                                .await
+                        {
+                            self.chat_widget.add_error_message(format!(
+                                "Could not save custom panel layout: {error}"
+                            ));
+                        }
+                    } else {
+                        self.custom_panel_layout_drag = Some(drag);
+                    }
+                    tui.frame_requester().schedule_frame();
+                    return Ok(true);
+                }
+                _ => {
+                    self.custom_panel_layout_drag = None;
                     tui.frame_requester().schedule_frame();
                     return Ok(false);
                 }
@@ -616,6 +687,34 @@ impl App {
                         screen: viewport,
                     });
                 view.set_docked_details_resizing(true);
+                self.agents_overview_dock_drag = None;
+                self.pane_resize = None;
+                self.divider_drag = None;
+                self.cancel_pending_key_chord();
+                tui.frame_requester().schedule_frame();
+                return Ok(true);
+            }
+            if dock.custom {
+                let Some(separator) = dock.separators[..dock.separator_count]
+                    .iter()
+                    .copied()
+                    .find(|separator| separator.area.contains(point))
+                else {
+                    return Ok(false);
+                };
+                let Some(expression) = self.local_settings.tui.sidebar.layout.clone() else {
+                    return Ok(false);
+                };
+                self.custom_panel_layout_drag = Some(CustomPanelLayoutDrag {
+                    separator,
+                    press: match separator.axis {
+                        panel_layout::Axis::Columns => mouse.column,
+                        panel_layout::Axis::Rows => mouse.row,
+                    },
+                    screen: viewport,
+                    base_expression: expression.clone(),
+                    preview_expression: expression,
+                });
                 self.agents_overview_dock_drag = None;
                 self.pane_resize = None;
                 self.divider_drag = None;

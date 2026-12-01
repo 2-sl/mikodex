@@ -693,6 +693,7 @@ pub(crate) struct App {
     divider_drag: Option<side_pane::DividerDrag>,
     pane_resize: Option<side_pane::PaneResize>,
     agents_overview_dock_drag: Option<agents_overview_dock::DockDividerDrag>,
+    custom_panel_layout_drag: Option<agents_overview_dock::CustomPanelLayoutDrag>,
     agents_overview_dock_resize: Option<agents_overview_dock::DockResizeMode>,
     passive_link_drag: Option<(ThreadId, Rect)>,
     sidebar_press: Option<side_focus::SidebarPress>,

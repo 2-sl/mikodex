@@ -141,6 +141,7 @@ pub(crate) async fn make_test_app() -> Box<App> {
         divider_drag: None,
         pane_resize: None,
         agents_overview_dock_drag: None,
+        custom_panel_layout_drag: None,
         agents_overview_dock_resize: None,
         passive_link_drag: None,
         sidebar_press: None,

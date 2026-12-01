@@ -74,10 +74,49 @@ struct WeightedNode {
     node: Node,
 }
 
+#[derive(Clone, Debug)]
+enum ProjectedNode {
+    Pane(Panel),
+    Split {
+        axis: Axis,
+        path: Vec<u16>,
+        children: Vec<ProjectedChild>,
+    },
+}
+
+#[derive(Clone, Debug)]
+struct ProjectedChild {
+    original_index: u16,
+    weight: u32,
+    node: ProjectedNode,
+}
+
+impl ProjectedNode {
+    fn as_node(&self) -> Node {
+        match self {
+            Self::Pane(panel) => Node::Pane(*panel),
+            Self::Split { axis, children, .. } => Node::Split {
+                axis: *axis,
+                children: children
+                    .iter()
+                    .map(|child| WeightedNode {
+                        weight: child.weight,
+                        node: child.node.as_node(),
+                    })
+                    .collect(),
+            },
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct Separator {
     pub(crate) axis: Axis,
     pub(crate) area: Rect,
+    pub(crate) split_path: [u16; MAX_DEPTH],
+    pub(crate) path_len: u8,
+    pub(crate) first_child_index: u16,
+    pub(crate) second_child_index: u16,
 }
 
 impl Default for Axis {
@@ -131,10 +170,106 @@ pub(crate) fn resolve(
             Panel::Main
         },
     ]);
-    let pruned = prune(tree, &available).unwrap_or(Node::Pane(Panel::Main));
+    let projected =
+        project(&tree, &available, &mut Vec::new()).unwrap_or(ProjectedNode::Pane(Panel::Main));
     let mut resolved = ResolvedLayout::default();
-    solve(&pruned, area, &mut resolved);
+    solve_projected(&projected, area, &mut resolved);
     Ok(resolved)
+}
+
+pub(crate) fn resize_resolved_divider(
+    expression: &str,
+    area: Rect,
+    show_agent_command_center: bool,
+    show_command_list: bool,
+    show_side_session: bool,
+    target: Separator,
+    delta: i32,
+) -> Result<Option<String>, String> {
+    if delta == 0 {
+        return Ok(None);
+    }
+    let expression = expression.trim();
+    let expression = expression.strip_prefix("v1:").unwrap_or(expression);
+    let mut tree = parse(expression)?;
+    let available = available_panels(
+        show_agent_command_center,
+        show_command_list,
+        show_side_session,
+    );
+    let projected =
+        project(&tree, &available, &mut Vec::new()).unwrap_or(ProjectedNode::Pane(Panel::Main));
+    let path = &target.split_path[..usize::from(target.path_len).min(MAX_DEPTH)];
+    let Some((axis, split_area, projected_children)) =
+        projected_split_at_path(&projected, area, path)
+    else {
+        return Ok(None);
+    };
+    if axis != target.axis || projected_children.len() < 2 {
+        return Ok(None);
+    }
+    let Some(first_index) = projected_children
+        .iter()
+        .position(|child| child.original_index == target.first_child_index)
+    else {
+        return Ok(None);
+    };
+    let Some(second_index) = projected_children
+        .iter()
+        .position(|child| child.original_index == target.second_child_index)
+    else {
+        return Ok(None);
+    };
+    if second_index != first_index + 1 {
+        return Ok(None);
+    }
+
+    let extent = match axis {
+        Axis::Columns => split_area.width,
+        Axis::Rows => split_area.height,
+    };
+    let weighted = projected_weighted_children(projected_children);
+    let divider_count = weighted.len().saturating_sub(1) as u16;
+    let sizes = allocate(extent.saturating_sub(divider_count), &weighted, axis);
+    let pair_total = usize::from(sizes[first_index]) + usize::from(sizes[second_index]);
+    let min_first = minimum_extent(&projected_children[first_index].node.as_node(), axis);
+    let min_second = minimum_extent(&projected_children[second_index].node.as_node(), axis);
+    if min_first + min_second > pair_total {
+        return Ok(None);
+    }
+    let first = (i32::from(sizes[first_index]) + delta).clamp(
+        min_first as i32,
+        pair_total.saturating_sub(min_second) as i32,
+    ) as usize;
+    let mut resized = sizes
+        .iter()
+        .map(|size| usize::from(*size))
+        .collect::<Vec<_>>();
+    resized[first_index] = first;
+    resized[second_index] = pair_total - first;
+
+    let Some(Node::Split { children, .. }) = node_at_path_mut(&mut tree, path) else {
+        return Ok(None);
+    };
+    let max_weight = children
+        .iter()
+        .map(|child| child.weight)
+        .max()
+        .unwrap_or(1)
+        .max(1);
+    for child in children.iter_mut() {
+        child.weight = ((u64::from(child.weight) * 1000 + u64::from(max_weight) / 2)
+            / u64::from(max_weight))
+            .clamp(1, 1000) as u32;
+    }
+    let max_size = resized.iter().copied().max().unwrap_or(1).max(1) as u64;
+    for (child, size) in projected_children.iter().zip(resized) {
+        if let Some(original) = children.get_mut(usize::from(child.original_index)) {
+            original.weight = ((size as u64 * 1000 + max_size / 2) / max_size).clamp(1, 1000)
+                as u32;
+        }
+    }
+    Ok(Some(normalize(&format_node(&tree))?))
 }
 
 pub(crate) fn draw_separators(buf: &mut Buffer, separators: &[Separator], style: Style) {
@@ -419,44 +554,86 @@ fn format_node(node: &Node) -> String {
     }
 }
 
-fn prune(node: Node, available: &HashSet<Panel>) -> Option<Node> {
+fn available_panels(
+    show_agent_command_center: bool,
+    show_command_list: bool,
+    show_side_session: bool,
+) -> HashSet<Panel> {
+    let mut available = HashSet::from([Panel::Main]);
+    if show_agent_command_center {
+        available.insert(Panel::AgentCommandCenter);
+    }
+    if show_command_list {
+        available.insert(Panel::CommandList);
+    }
+    if show_side_session {
+        available.insert(Panel::SideSession);
+    }
+    available
+}
+
+fn project(node: &Node, available: &HashSet<Panel>, path: &mut Vec<u16>) -> Option<ProjectedNode> {
     match node {
-        Node::Pane(panel) => available.contains(&panel).then_some(Node::Pane(panel)),
+        Node::Pane(panel) => available
+            .contains(panel)
+            .then_some(ProjectedNode::Pane(*panel)),
         Node::Split { axis, children } => {
-            let children = children
-                .into_iter()
-                .filter_map(|child| {
-                    prune(child.node, available).map(|node| WeightedNode {
+            let mut projected_children = Vec::new();
+            for (index, child) in children.iter().enumerate() {
+                path.push(index.min(u16::MAX as usize) as u16);
+                let projected = project(&child.node, available, path);
+                path.pop();
+                if let Some(node) = projected {
+                    projected_children.push(ProjectedChild {
+                        original_index: index.min(u16::MAX as usize) as u16,
                         weight: child.weight,
                         node,
-                    })
-                })
-                .collect::<Vec<_>>();
-            match children.len() {
+                    });
+                }
+            }
+            match projected_children.len() {
                 0 => None,
-                1 => children.into_iter().next().map(|child| child.node),
-                _ => Some(Node::Split { axis, children }),
+                1 => projected_children.pop().map(|child| child.node),
+                _ => Some(ProjectedNode::Split {
+                    axis: *axis,
+                    path: path.clone(),
+                    children: projected_children,
+                }),
             }
         }
     }
 }
 
-fn solve(node: &Node, area: Rect, resolved: &mut ResolvedLayout) {
+fn projected_weighted_children(children: &[ProjectedChild]) -> Vec<WeightedNode> {
+    children
+        .iter()
+        .map(|child| WeightedNode {
+            weight: child.weight,
+            node: child.node.as_node(),
+        })
+        .collect()
+}
+
+fn solve_projected(node: &ProjectedNode, area: Rect, resolved: &mut ResolvedLayout) {
     match node {
-        Node::Pane(panel) => match panel {
+        ProjectedNode::Pane(panel) => match panel {
             Panel::Main => resolved.main = area,
             Panel::AgentCommandCenter => resolved.agent_command_center = area,
             Panel::CommandList => resolved.command_list = area,
             Panel::SideSession => resolved.side_session = area,
         },
-        Node::Split { axis, children } => {
+        ProjectedNode::Split {
+            axis,
+            path,
+            children,
+        } => {
             let extent = match axis {
                 Axis::Columns => area.width,
                 Axis::Rows => area.height,
             };
+            let weighted = projected_weighted_children(children);
             let divider_count = children.len().saturating_sub(1) as u16;
-            let child_extent = extent.saturating_sub(divider_count);
-            let sizes = allocate(child_extent, children, *axis);
+            let sizes = allocate(extent.saturating_sub(divider_count), &weighted, *axis);
             let mut offset = 0u16;
             for (index, (child, size)) in children.iter().zip(sizes).enumerate() {
                 let child_area = match axis {
@@ -467,7 +644,7 @@ fn solve(node: &Node, area: Rect, resolved: &mut ResolvedLayout) {
                         Rect::new(area.x, area.y.saturating_add(offset), area.width, size)
                     }
                 };
-                solve(&child.node, child_area, resolved);
+                solve_projected(&child.node, child_area, resolved);
                 offset = offset.saturating_add(size);
                 if index + 1 < children.len() {
                     let divider = match axis {
@@ -482,9 +659,17 @@ fn solve(node: &Node, area: Rect, resolved: &mut ResolvedLayout) {
                         && divider.x < area.right()
                         && divider.y < area.bottom()
                     {
+                        let mut split_path = [0; MAX_DEPTH];
+                        for (destination, source) in split_path.iter_mut().zip(path.iter()) {
+                            *destination = *source;
+                        }
                         resolved.separators[resolved.separator_count] = Separator {
                             axis: *axis,
                             area: divider,
+                            split_path,
+                            path_len: path.len().min(MAX_DEPTH) as u8,
+                            first_child_index: children[index].original_index,
+                            second_child_index: children[index + 1].original_index,
                         };
                         resolved.separator_count += 1;
                     }
@@ -493,6 +678,57 @@ fn solve(node: &Node, area: Rect, resolved: &mut ResolvedLayout) {
             }
         }
     }
+}
+
+fn projected_split_at_path<'a>(
+    node: &'a ProjectedNode,
+    area: Rect,
+    target_path: &[u16],
+) -> Option<(Axis, Rect, &'a [ProjectedChild])> {
+    let ProjectedNode::Split {
+        axis,
+        path,
+        children,
+    } = node
+    else {
+        return None;
+    };
+    if path.as_slice() == target_path {
+        return Some((*axis, area, children));
+    }
+    let extent = match axis {
+        Axis::Columns => area.width,
+        Axis::Rows => area.height,
+    };
+    let weighted = projected_weighted_children(children);
+    let divider_count = children.len().saturating_sub(1) as u16;
+    let sizes = allocate(extent.saturating_sub(divider_count), &weighted, *axis);
+    let mut offset = 0u16;
+    for (index, (child, size)) in children.iter().zip(sizes).enumerate() {
+        let child_area = match axis {
+            Axis::Columns => Rect::new(area.x.saturating_add(offset), area.y, size, area.height),
+            Axis::Rows => Rect::new(area.x, area.y.saturating_add(offset), area.width, size),
+        };
+        if let Some(found) = projected_split_at_path(&child.node, child_area, target_path) {
+            return Some(found);
+        }
+        offset = offset.saturating_add(size);
+        if index + 1 < children.len() {
+            offset = offset.saturating_add(1);
+        }
+    }
+    None
+}
+
+fn node_at_path_mut<'a>(node: &'a mut Node, path: &[u16]) -> Option<&'a mut Node> {
+    let mut current = node;
+    for index in path {
+        let Node::Split { children, .. } = current else {
+            return None;
+        };
+        current = &mut children.get_mut(usize::from(*index))?.node;
+    }
+    Some(current)
 }
 
 fn allocate(extent: u16, children: &[WeightedNode], axis: Axis) -> Vec<u16> {
@@ -1487,6 +1723,57 @@ mod mikodex_panel_layout_tests {
         assert_eq!(resized.main.width, 60);
         assert_eq!(resized.command_list.x, 61);
         assert_eq!(resized.command_list.width, 40);
+    }
+
+    #[test]
+    fn mikodex_runtime_custom_divider_drag_resizes_visible_children_after_pruning() {
+        let expression = "columns(agent-command-center,main,command-list)";
+        let area = Rect::new(0, 0, 101, 20);
+        let initial = resolve(expression, area, false, true, false).expect("resolved layout");
+        assert_eq!(initial.separator_count, 1);
+        let separator = initial.separators[0];
+        assert_eq!(separator.first_child_index, 1);
+        assert_eq!(separator.second_child_index, 2);
+        assert_eq!(separator.path_len, 0);
+
+        let resized_expression =
+            resize_resolved_divider(expression, area, false, true, false, separator, 10)
+                .expect("resize succeeds")
+                .expect("separator resizes");
+        let resized = resolve(&resized_expression, area, false, true, false)
+            .expect("resized layout resolves");
+        assert_eq!(resized.main.width, 60);
+        assert_eq!(resized.command_list.x, 61);
+        assert_eq!(resized.command_list.width, 40);
+
+        let original_all = resolve(expression, area, true, true, false)
+            .expect("original layout resolves with all panels visible");
+        let restored = resolve(&resized_expression, area, true, true, false)
+            .expect("resized layout resolves with all panels visible");
+        assert!(restored.main.width > original_all.main.width);
+        assert!(restored.command_list.width < original_all.command_list.width);
+    }
+
+    #[test]
+    fn mikodex_runtime_custom_divider_drag_tracks_nested_split_after_parent_collapse() {
+        let expression = "columns(agent-command-center,rows(main,side-session))";
+        let area = Rect::new(0, 0, 80, 41);
+        let initial = resolve(expression, area, false, false, true).expect("resolved layout");
+        assert_eq!(initial.separator_count, 1);
+        let separator = initial.separators[0];
+        assert_eq!(separator.axis, Axis::Rows);
+        assert_eq!(separator.path_len, 1);
+        assert_eq!(separator.split_path[0], 1);
+
+        let resized_expression =
+            resize_resolved_divider(expression, area, false, false, true, separator, 5)
+                .expect("resize succeeds")
+                .expect("nested separator resizes");
+        let resized = resolve(&resized_expression, area, false, false, true)
+            .expect("resized layout resolves");
+        assert_eq!(resized.main.height, 25);
+        assert_eq!(resized.side_session.y, 26);
+        assert_eq!(resized.side_session.height, 15);
     }
 
     #[test]
