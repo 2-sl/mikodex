@@ -7,6 +7,7 @@ The default remains the existing layout: Agent Command Center on the left, conve
 ## Commands
 
 - `/layout` prints the active expression and available panel names.
+- `/layout edit` opens the visual layout editor.
 - `/layout set <expression>` validates, saves, and applies a layout immediately.
 - `/layout reset` returns to the default layout.
 
@@ -44,6 +45,10 @@ Weights are relative within each split. For example, `rows(main:2,side-session:1
 
 ## Rendering and interaction
 
-One resolved tree supplies panel rectangles to the dock renderer and, for side sessions, the retained transcript renderer. Separators use Unicode box drawing and join where horizontal and vertical splits cross. Panels keep their own existing content and input handling; clicking a visible panel gives it focus. The existing drag and keyboard resize controls continue to apply to the default dock and side-session splits. For a custom tree, change relative weights with `/layout set`.
+One resolved tree supplies panel rectangles to the dock renderer and, for side sessions, the retained transcript renderer. Separators use Unicode box drawing and join where horizontal and vertical splits cross. Panels keep their own existing content and input handling; clicking a visible panel gives it focus. The existing drag and keyboard resize controls continue to apply to the default dock and side-session splits.
 
-The layout is a rectangular split tree. It does not support one panel spanning separated regions or floating panels; those would need a broader layout model. This version has no drag-and-drop tree editor. The same tree can be edited through `/layout set`, and a later drag-and-drop editor could update that tree directly.
+Run `/layout edit` to open the full-screen visual editor. Its preview shows the saved tree. Drag a pane toward the left, right, top, or bottom edge of another pane to split that region; drop near the center to swap two existing panes. The target pane border turns green and its title shows the resulting placement. Drag a divider to change relative sizes. Drag an optional pane from the palette into the preview to add it, or drag a pane into the palette to remove it. The main conversation cannot be removed.
+
+Click **Save** or press `Enter` to save the preview to `tui.sidebar.layout`; **Cancel** or `Esc` discards the edits. **Reset to default** or `R` clears the custom layout. `Tab` and `Shift+Tab` select panes, and the arrow keys move the selected pane to the nearest pane in that direction. `Delete` removes the selected optional pane. These keyboard controls are available when terminal mouse input is unavailable.
+
+The layout is a rectangular split tree. It does not support one panel spanning separated regions or floating panels.

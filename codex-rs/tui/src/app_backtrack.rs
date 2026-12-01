@@ -491,12 +491,20 @@ impl App {
             return Ok(());
         }
 
-        if let Some(overlay) = &mut self.overlay {
+        let (overlay_done, saved_layout) = if let Some(overlay) = &mut self.overlay {
             tui.with_shortcut_hud(hud, |tui| overlay.handle_event(tui, event))?;
-            if overlay.is_done() {
-                self.close_transcript_overlay(tui);
-                tui.frame_requester().schedule_frame();
-            }
+            (overlay.is_done(), overlay.take_panel_layout_result())
+        } else {
+            (false, None)
+        };
+        if let Some(layout) = saved_layout {
+            self.app_event_tx.send(AppEvent::UpdateTuiPreference(
+                crate::app_event::TuiPreference::PanelLayout(layout),
+            ));
+        }
+        if overlay_done {
+            self.close_transcript_overlay(tui);
+            tui.frame_requester().schedule_frame();
         }
         Ok(())
     }

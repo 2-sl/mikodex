@@ -111,3 +111,21 @@ async fn mikodex_panel_layout_command_normalizes_and_resets() {
     }
     assert!(!emitted_layout_update);
 }
+
+#[tokio::test]
+async fn mikodex_panel_layout_edit_command_opens_visual_editor() {
+    let (mut chat, _sender, mut events, _ops) = make_chatwidget_manual_with_sender().await;
+    while events.try_recv().is_ok() {}
+
+    chat.handle_slash_command_with_args_dispatch(
+        SlashCommand::Layout,
+        "edit".to_owned(),
+        Vec::new(),
+    );
+
+    assert!(
+        events
+            .try_recv()
+            .is_ok_and(|event| matches!(event, AppEvent::OpenPanelLayoutEditor))
+    );
+}
