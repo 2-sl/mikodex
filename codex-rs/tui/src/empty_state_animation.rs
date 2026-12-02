@@ -489,11 +489,9 @@ impl EmptyStateAnimation {
             return;
         }
         let default_background = terminal_palette::default_bg();
-        let color_level = if default_background.is_some() {
-            terminal_palette::effective_stdout_color_level()
-        } else {
-            terminal_palette::StdoutColorLevel::Unknown
-        };
+        // Terminal palette queries may be unavailable over SSH even when ANSI colors work.
+        // Use the advertised color depth independently; the fallback background is set below.
+        let color_level = terminal_palette::effective_stdout_color_level();
         let background = default_background.unwrap_or((15, 20, 37));
         let foreground = terminal_palette::default_fg().unwrap_or((210, 221, 235));
         let lighting = Lighting::terminal(foreground, background);

@@ -51,7 +51,8 @@ state with an installed Codex.
 - **Animated chat backgrounds.** The built-in Codex logo animation runs when no
   personal background image is configured. During chat sessions, the animation
   or selected image remains visible as a subtle watermark in unused transcript
-  cells.
+  cells. The built-in logo uses advertised terminal color depth even when OSC
+  default-color queries are unavailable, including over SSH.
 - **Rolling release updates.** On Windows x64 package installs,
   `mikodex update` checks the Mikodex rolling release and its SHA-256 digest.
   It detects rebuilt files even when the package version stays the same, verifies

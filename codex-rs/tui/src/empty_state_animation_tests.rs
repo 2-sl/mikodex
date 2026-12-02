@@ -245,6 +245,29 @@ fn loop_closes_and_light_themes_preserve_coverage() {
 }
 
 #[test]
+fn default_logo_keeps_color_when_osc_palette_is_unavailable() {
+    terminal_palette::with_test_default_colors(
+        None::<crate::terminal_probe::DefaultColors>,
+        || {
+            let area = Rect::new(/*x*/ 0, /*y*/ 0, /*width*/ 80, /*height*/ 30);
+            let mut animation = EmptyStateAnimation::default();
+            let mut buffer = Buffer::empty(area);
+            animation.paint_default_logo(area, &mut buffer, 0.0, 1.0, false);
+
+            assert!(
+                buffer.content.iter().any(|cell| {
+                    matches!(
+                        cell.fg,
+                        ratatui::style::Color::Rgb(r, g, b) if r != g || g != b
+                    )
+                }),
+                "the built-in logo should use advertised color depth without OSC palette replies"
+            );
+        },
+    );
+}
+
+#[test]
 fn faded_presentation_settles_without_redraws_then_resumes() {
     let area = Rect::new(
         /*x*/ 0, /*y*/ 0, /*width*/ 48, /*height*/ 17,
@@ -278,8 +301,15 @@ fn faded_presentation_settles_without_redraws_then_resumes() {
             None
         );
         assert!(buffer.content.iter().any(|cell| cell.symbol() != " "));
-        // Missing OSC colors must preserve the terminal's readable default foreground.
-        if terminal_palette::default_bg().is_none() {
+        // Without OSC colors, fall back to the terminal foreground only when stdout does
+        // not advertise a color mode that the animation renderer supports.
+        if terminal_palette::default_bg().is_none()
+            && matches!(
+                terminal_palette::effective_stdout_color_level(),
+                terminal_palette::StdoutColorLevel::Ansi16
+                    | terminal_palette::StdoutColorLevel::Unknown
+            )
+        {
             assert!(
                 buffer
                     .content
