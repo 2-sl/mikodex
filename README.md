@@ -51,8 +51,9 @@ state with an installed Codex.
 - **Animated chat backgrounds.** The built-in Codex logo animation runs when no
   personal background image is configured. During chat sessions, the animation
   or selected image remains visible as a subtle watermark in unused transcript
-  cells. The built-in logo uses advertised terminal color depth even when OSC
-  default-color queries are unavailable, including over SSH.
+  cells. The logo and custom images use the closest supported terminal colors
+  independently of OSC default-color queries, which may be unavailable over SSH.
+  Unknown color support safely falls back to the terminal default.
 - **Rolling release updates.** On Windows x64 package installs,
   `mikodex update` checks the Mikodex rolling release and its SHA-256 digest.
   It detects rebuilt files even when the package version stays the same, verifies
@@ -98,7 +99,9 @@ In a session, drag panel dividers to resize areas. `/layout edit` supports more 
 
 ![Toggling table rendering and sidebars](docs/assets/showcase/display-preferences.gif)
 
-Toggle the Agent Command Center and command list independently with `/sidebar acc on|off` and `/sidebar cl on|off`.
+Toggle the Agent Command Center and command list independently with `/sidebar acc on|off`
+and `/sidebar cl on|off`. When its sidebar is off, `/agents` and the left arrow open
+the full-screen view; the hidden rail does not take focus.
 
 ### 5. Side session
 
@@ -182,8 +185,9 @@ Custom layout dividers remain draggable in the normal view; releasing a divider
 saves its new proportions to the layout setting.
 
 When the chat draft is empty, the left and right arrows move keyboard focus
-between visible panes. The main chat moves left to the Agent Command Center;
-moving right enters an open side conversation, then the command reference.
+between visible panes. With the Agent Command Center rail on, the main chat moves left to it;
+with the rail off, Left opens the full-screen command center. Moving right enters an open side
+conversation, then the command reference.
 From a side conversation, Left returns to the main chat. Focus the command
 reference to scroll its list with Up and Down, or click a dock to focus it.
 Arrow keys edit a nonempty draft normally while chat has focus.

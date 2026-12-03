@@ -33,6 +33,25 @@ pub(crate) fn effective_stdout_color_level() -> StdoutColorLevel {
     crate::terminal_capabilities::terminal_color_level()
 }
 
+const ANSI16_COLORS: [((u8, u8, u8), Color); 16] = [
+    ((0, 0, 0), Color::Black),
+    ((205, 0, 0), Color::Red),
+    ((0, 205, 0), Color::Green),
+    ((205, 205, 0), Color::Yellow),
+    ((0, 0, 238), Color::Blue),
+    ((205, 0, 205), Color::Magenta),
+    ((0, 205, 205), Color::Cyan),
+    ((229, 229, 229), Color::Gray),
+    ((127, 127, 127), Color::DarkGray),
+    ((255, 0, 0), Color::LightRed),
+    ((0, 255, 0), Color::LightGreen),
+    ((255, 255, 0), Color::LightYellow),
+    ((92, 92, 255), Color::LightBlue),
+    ((255, 0, 255), Color::LightMagenta),
+    ((0, 255, 255), Color::LightCyan),
+    ((255, 255, 255), Color::White),
+];
+
 fn best_color_for_color_level(target: (u8, u8, u8), color_level: StdoutColorLevel) -> Color {
     match color_level {
         StdoutColorLevel::TrueColor => rgb_color(target),
@@ -43,7 +62,15 @@ fn best_color_for_color_level(target: (u8, u8, u8), color_level: StdoutColorLeve
                     .unwrap_or(std::cmp::Ordering::Equal)
             })
             .map_or_else(Color::default, |(i, _)| indexed_color(i as u8)),
-        StdoutColorLevel::Ansi16 | StdoutColorLevel::Unknown => Color::default(),
+        StdoutColorLevel::Ansi16 => ANSI16_COLORS
+            .iter()
+            .min_by(|(left, _), (right, _)| {
+                perceptual_distance(*left, target)
+                    .partial_cmp(&perceptual_distance(*right, target))
+                    .unwrap_or(std::cmp::Ordering::Equal)
+            })
+            .map_or(Color::Reset, |(_, color)| *color),
+        StdoutColorLevel::Unknown => Color::Reset,
     }
 }
 
@@ -465,9 +492,17 @@ mod tests {
     }
 
     #[test]
-    fn best_color_resets_for_ansi16() {
+    fn mikodex_ansi16_uses_the_nearest_named_color() {
         assert_eq!(
-            best_color_for_color_level((12, 34, 56), StdoutColorLevel::Ansi16),
+            best_color_for_color_level((205, 0, 0), StdoutColorLevel::Ansi16),
+            Color::Red
+        );
+    }
+
+    #[test]
+    fn mikodex_unknown_color_level_keeps_the_terminal_default() {
+        assert_eq!(
+            best_color_for_color_level((205, 0, 0), StdoutColorLevel::Unknown),
             Color::Reset
         );
     }
