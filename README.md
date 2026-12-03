@@ -76,7 +76,7 @@ These recordings use isolated demo workspaces and sample conversations. The firs
 
 ### 3. Flexible panel layout editor
 
-![Visual editor arranging Mikodex panels](docs/assets/showcase/flexible-panel-layout.gif)
+![Changing the default three-column layout to stack Agent Command Center above the main conversation, then adjusting it in the visual editor](docs/assets/showcase/flexible-panel-layout.gif)
 
 ### 4. Display preferences
 
