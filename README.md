@@ -70,25 +70,37 @@ These recordings use isolated demo workspaces and sample conversations. The firs
 
 ![Mikodex background animation continuing behind a conversation with sample prompts](docs/assets/showcase/default-workspace.gif)
 
+Toggle the built-in animation with `/background on|off` (`/bga` for short), or set a custom image with `/background "<image path>"`.
+
 ### 2. Parent and child tasks
 
 ![Agent Command Center showing a task tree](docs/assets/showcase/agent-task-tree.gif)
+
+Mikodex-specific: child tasks appear below their parent in Agent Command Center, connected with box-drawing lines. The parent and its children stay together in the Pinned and Tasks lists.
 
 ### 3. Flexible panel layout editor
 
 ![Changing the default three-column layout to stack Agent Command Center above the main conversation, then adjusting it in the visual editor](docs/assets/showcase/flexible-panel-layout.gif)
 
+In a session, drag panel dividers to resize areas. `/layout edit` supports more varied arrangements with nested horizontal or vertical splits, plus panel placement and resizing.
+
 ### 4. Display preferences
 
 ![Toggling table rendering and sidebars](docs/assets/showcase/display-preferences.gif)
+
+Toggle the Agent Command Center and command list independently with `/sidebar acc on|off` and `/sidebar cl on|off`.
 
 ### 5. Side session
 
 ![Main and side conversations shown at the same time](docs/assets/showcase/side-session.gif)
 
+An open side session is an independent panel: place it in a custom layout and resize its split.
+
 ### 6. Inline timestamps
 
 ![Assistant messages and turn durations with inline timestamps](docs/assets/showcase/inline-timestamps.gif)
+
+Assistant messages and collapsed tool-output summaries show inline timestamps, so you can tell when each response or tool output appeared.
 
 ## Build and run
 
