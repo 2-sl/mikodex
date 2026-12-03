@@ -521,3 +521,37 @@ fn mikodex_custom_background_and_toggle_persist_across_reloads() {
     assert!(cleared.is_background_enabled());
     assert_eq!(cleared.background_image_path(), None);
 }
+
+#[test]
+fn mikodex_custom_background_keeps_rgb_when_default_background_probe_fails() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path().join("home");
+    let source = temp.path().join("source.png");
+    image::RgbaImage::from_pixel(3, 2, image::Rgba([205, 0, 0, 255]))
+        .save(&source)
+        .unwrap();
+    let mut animation = EmptyStateAnimation::for_home(&home);
+    animation.set_background_image(&source, &home).unwrap();
+
+    let area = Rect::new(
+        /*x*/ 0, /*y*/ 0, /*width*/ 48, /*height*/ 17,
+    );
+    let mut buffer = Buffer::empty(area);
+    crate::terminal_palette::with_test_default_colors(
+        None::<crate::terminal_probe::DefaultColors>,
+        || {
+            assert_eq!(
+                animation.render_chat_background(area, &mut buffer),
+                Some(FRAME_INTERVAL)
+            );
+        },
+    );
+
+    assert!(
+        buffer
+            .content
+            .iter()
+            .any(|cell| { cell.symbol() != " " && matches!(cell.fg, Color::Rgb(_, _, _)) }),
+        "custom background pixels should retain RGB when OSC default colors are unavailable"
+    );
+}

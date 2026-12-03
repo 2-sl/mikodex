@@ -535,13 +535,10 @@ impl EmptyStateAnimation {
         only_blank_cells: bool,
         paint_cell_backgrounds: bool,
     ) {
-        let background = terminal_palette::default_bg();
-        let color_level = if background.is_some() {
-            terminal_palette::effective_stdout_color_level()
-        } else {
-            terminal_palette::StdoutColorLevel::Unknown
-        };
-        let background = background.unwrap_or((15, 20, 37));
+        // Default-color queries and color-depth detection are independent. SSH terminals can
+        // render RGB colors without replying to the OSC 10/11 palette query.
+        let color_level = terminal_palette::effective_stdout_color_level();
+        let background = terminal_palette::default_bg().unwrap_or((15, 20, 37));
         self.paint_image(
             area,
             buffer,

@@ -48,6 +48,70 @@ async fn agents_navigation_opens_the_command_center_on_every_target() -> Result<
 }
 
 #[tokio::test]
+async fn mikodex_sidebar_off_agents_event_opens_full_screen_without_hidden_focus() -> Result<()> {
+    let (mut app, _, _) = make_test_app_with_channels().await;
+    let mut tui = crate::tui::test_support::make_test_tui()?;
+    let mut app_server = start_config_write_test_app_server(&app).await?;
+    app.local_settings.tui.sidebar.agent_command_center = false;
+    app.chat_widget
+        .local_settings
+        .tui
+        .sidebar
+        .agent_command_center = false;
+    app.agents_overview.sidebar_focused = true;
+
+    app.handle_event(&mut tui, &mut app_server, AppEvent::OpenAgentsOverview)
+        .await?;
+
+    assert!(!app.agents_overview.sidebar_focused);
+    assert!(
+        app.chat_widget
+            .selected_index_for_present_view(AGENTS_OVERVIEW_VIEW_ID)
+            .is_some()
+    );
+    app_server.shutdown().await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn mikodex_sidebar_off_left_arrow_opens_full_screen_even_with_command_list() -> Result<()> {
+    let (mut app, _, _) = make_test_app_with_channels().await;
+    let mut tui = crate::tui::test_support::make_test_tui()?;
+    tui.terminal.viewport_area = ratatui::layout::Rect::new(0, 0, 160, 40);
+    let mut app_server = start_config_write_test_app_server(&app).await?;
+    let init = app.chatwidget_init_for_forked_or_resumed_thread(
+        &mut tui,
+        app.config.clone(),
+        /*initial_user_message*/ None,
+    );
+    app.replace_chat_widget(ChatWidget::new_with_app_event(init));
+    app.local_settings.tui.sidebar.agent_command_center = false;
+    app.local_settings.tui.sidebar.command_list = true;
+    app.chat_widget
+        .local_settings
+        .tui
+        .sidebar
+        .agent_command_center = false;
+    app.chat_widget.local_settings.tui.sidebar.command_list = true;
+
+    app.handle_tui_event(
+        &mut tui,
+        &mut app_server,
+        TuiEvent::Key(KeyCode::Left.into()),
+    )
+    .await?;
+
+    assert!(!app.agents_overview.sidebar_focused);
+    assert!(
+        app.chat_widget
+            .selected_index_for_present_view(AGENTS_OVERVIEW_VIEW_ID)
+            .is_some()
+    );
+    app_server.shutdown().await?;
+    Ok(())
+}
+
+#[tokio::test]
 async fn externally_archived_thread_keeps_advertised_agents_navigation() -> Result<()> {
     let (mut app, mut events, _ops) = make_test_app_with_channels().await;
     let mut tui = crate::tui::test_support::make_test_tui()?;

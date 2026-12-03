@@ -2318,9 +2318,16 @@ impl App {
             }
             TuiPreference::AgentCommandCenterSidebar(enabled) => {
                 self.local_settings.tui.sidebar.agent_command_center = enabled;
-                self.chat_widget.local_settings.tui.sidebar.agent_command_center = enabled;
+                self.chat_widget
+                    .local_settings
+                    .tui
+                    .sidebar
+                    .agent_command_center = enabled;
                 if !enabled {
                     self.agents_overview.sidebar_focused = false;
+                    if let Some(view) = self.agents_overview.sidebar_view.as_mut() {
+                        view.set_docked_focus(false);
+                    }
                     self.agents_overview_dock_drag = None;
                     self.custom_panel_layout_drag = None;
                     self.agents_overview_dock_resize = None;

@@ -327,14 +327,16 @@ impl App {
     }
 
     pub(super) fn open_agents_overview(&mut self, app_server: &AppServerSession) {
-        if !self.agents_overview.sidebar_focused {
-            self.cancel_pending_key_chord();
-        }
-        self.agents_overview.sidebar_focused = true;
+        self.cancel_pending_key_chord();
         self.agents_overview.command_reference_focused = false;
-        self.ensure_agents_overview_sidebar_view();
-        if let Some(view) = self.agents_overview.sidebar_view.as_mut() {
-            view.set_docked_focus(true);
+        if self.local_settings.tui.sidebar.agent_command_center {
+            self.agents_overview.sidebar_focused = true;
+            self.ensure_agents_overview_sidebar_view();
+            if let Some(view) = self.agents_overview.sidebar_view.as_mut() {
+                view.set_docked_focus(true);
+            }
+        } else {
+            self.open_agents_overview_full_screen();
         }
         if self.reconnect.offline {
             let mut state = self
@@ -350,6 +352,40 @@ impl App {
             });
         }
         self.refresh_agents_overview_threads(app_server);
+    }
+
+    fn open_agents_overview_full_screen(&mut self) {
+        self.agents_overview.sidebar_focused = false;
+        self.agents_overview.command_reference_focused = false;
+        if let Some(view) = self.agents_overview.sidebar_view.as_mut() {
+            view.set_docked_focus(false);
+        }
+        if self
+            .chat_widget
+            .selected_index_for_present_view(AGENTS_OVERVIEW_VIEW_ID)
+            .is_none()
+        {
+            let threads: Vec<Thread> = self
+                .agents_overview
+                .threads
+                .values()
+                .flatten()
+                .cloned()
+                .collect();
+            let selected_thread_id = self
+                .current_displayed_thread_id()
+                .or_else(|| {
+                    self.agents_overview
+                        .sidebar_view
+                        .as_ref()
+                        .and_then(AgentsOverviewView::selected_thread_id)
+                })
+                .or(self.primary_thread_id);
+            let mut view = self.agents_overview_view(threads, selected_thread_id);
+            self.agents_overview.visible_thread_ids = view.thread_ids();
+            view.set_docked_focus(false);
+            self.chat_widget.show_bottom_pane_view(Box::new(view));
+        }
     }
 
     pub(super) fn ensure_agents_overview_sidebar_view(&mut self) {

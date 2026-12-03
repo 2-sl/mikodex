@@ -706,9 +706,16 @@ impl App {
         }
         let viewport = tui.terminal.viewport_area;
         let Some(dock) = agents_overview_dock::layout(self, viewport) else {
+            if !self.local_settings.tui.sidebar.agent_command_center {
+                self.agents_overview.sidebar_focused = false;
+            }
             self.agents_overview.command_reference_focused = false;
             return false;
         };
+        let agent_command_center_available = !dock.sidebar.is_empty();
+        if !agent_command_center_available {
+            self.agents_overview.sidebar_focused = false;
+        }
         if !self.agents_overview.sidebar_focused
             && !self.agents_overview.command_reference_focused
             && (!self.chat_widget.composer_text_with_pending().is_empty()
@@ -750,9 +757,21 @@ impl App {
                 changed = true;
             }
         } else if direction < 0 {
-            self.agents_overview.sidebar_focused = true;
-            self.agents_overview.command_reference_focused = false;
-            changed = true;
+            if agent_command_center_available {
+                self.agents_overview.sidebar_focused = true;
+                self.agents_overview.command_reference_focused = false;
+                changed = true;
+            } else if !self.local_settings.tui.sidebar.agent_command_center {
+                self.cancel_pending_key_chord();
+                self.open_agents_overview(app_server);
+                tui.frame_requester().schedule_frame();
+                self.chat_widget.suppress_current_view_key_until_release(
+                    KeyBinding::from_event(key),
+                    Instant::now(),
+                    ActivationKeySuppression::ViewTransition,
+                );
+                return true;
+            }
         } else if side_available {
             toggle_side = true;
         } else if command_reference_available {
