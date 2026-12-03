@@ -72,6 +72,16 @@ These recordings use isolated demo workspaces and sample conversations. The firs
 
 Toggle the built-in animation with `/background on|off` (`/bga` for short), or set a custom image with `/background "<image path>"`.
 
+For example, register a local image with:
+
+```text
+/background "C:\Users\you\Pictures\background.png"
+```
+
+Mikodex stores a copy at `$MIKODEX_HOME/background/custom.png` and animates it while you chat.
+
+![Mikodex animating a user-provided background image](docs/assets/showcase/custom-background.gif)
+
 ### 2. Parent and child tasks
 
 ![Agent Command Center showing a task tree](docs/assets/showcase/agent-task-tree.gif)
