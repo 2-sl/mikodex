@@ -62,6 +62,34 @@ state with an installed Codex.
   release during startup and offer Update now, Skip, or Skip until next version.
   The check detects a rebuilt package when its version number is unchanged.
 
+## Showcase
+
+These recordings use isolated demo workspaces and sample conversations. The first GIF shows the animated background continuing behind several chat exchanges.
+
+### 1. Animated background during chat
+
+![Mikodex background animation continuing behind a conversation with sample prompts](docs/assets/showcase/default-workspace.gif)
+
+### 2. Parent and child tasks
+
+![Agent Command Center showing a task tree](docs/assets/showcase/agent-task-tree.gif)
+
+### 3. Flexible panel layout editor
+
+![Visual editor arranging Mikodex panels](docs/assets/showcase/flexible-panel-layout.gif)
+
+### 4. Display preferences
+
+![Toggling table rendering and sidebars](docs/assets/showcase/display-preferences.gif)
+
+### 5. Side session
+
+![Main and side conversations shown at the same time](docs/assets/showcase/side-session.gif)
+
+### 6. Inline timestamps
+
+![Assistant messages and turn durations with inline timestamps](docs/assets/showcase/inline-timestamps.gif)
+
 ## Build and run
 
 For quick source development on macOS, Linux, or Windows through WSL2, run:
