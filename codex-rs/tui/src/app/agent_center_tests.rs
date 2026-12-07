@@ -1954,4 +1954,14 @@ async fn mikodex_narrow_agent_rows_hide_status_without_losing_task_title() {
     let narrow_task_row = narrow.lines().find(|line| line.contains("Narrow layout task")).unwrap();
     assert!(wide_task_row.contains("Ready"), "{wide_task_row}");
     assert!(!narrow_task_row.contains("Ready"), "{narrow_task_row}");
+    let narrow_lines = narrow.lines().collect::<Vec<_>>();
+    let task_row_index = narrow_lines
+        .iter()
+        .position(|line| line.contains("Narrow layout task"))
+        .unwrap();
+    let next_row = narrow_lines.get(task_row_index + 1).copied().unwrap_or("");
+    assert!(
+        !next_row.contains("Ready"),
+        "narrow task status should not take a second row: {next_row}"
+    );
 }

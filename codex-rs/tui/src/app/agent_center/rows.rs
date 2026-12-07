@@ -1,5 +1,5 @@
 //! Grouped live tasks with shared identity colors and stable title, status and age columns.
-//! Narrow lists put status and branch on a second row.
+//! Narrow lists keep task titles on one row and indicate status with the marker.
 //! The final cell stays blank inside the full-width selection highlight.
 
 use super::navigation::STATUS_COLUMNS_MIN_WIDTH;
@@ -69,9 +69,7 @@ impl AgentsOverviewView {
         if (2..=3).contains(&viewport.height) && state.list_width < STATUS_COLUMNS_MIN_WIDTH {
             state
                 .short_page_starts
-                .extend((0..limit).filter(|&i| {
-                    !matches!(entries[i], TaskListRow::Context(_) | TaskListRow::Gap)
-                }));
+                .extend((0..limit).filter(|&i| !matches!(entries[i], TaskListRow::Gap)));
             state.short_page_starts.push(limit);
         }
         let (selected, page) = visible_page(&entries, self.selected, &mut state);
@@ -188,30 +186,6 @@ impl AgentsOverviewView {
             };
             let index = match entry {
                 TaskListRow::Group(index) | TaskListRow::Task(index) => *index,
-                TaskListRow::Context(index) => {
-                    let task = &self.rows[*index];
-                    state
-                        .row_hits
-                        .push((RowTarget::Thread(task.thread_id), background));
-                    let style = if *index == self.selected {
-                        selected_style
-                    } else {
-                        Style::default().dim()
-                    };
-                    buf.set_style(background, style);
-                    let (status, _) = status_for(task);
-                    let branch = task
-                        .thread
-                        .git_info
-                        .as_ref()
-                        .and_then(|git| git.branch.as_deref());
-                    let detail = match branch {
-                        Some(branch) => format!("    {status} · {branch}"),
-                        None => format!("    {status}"),
-                    };
-                    line(Line::from(detail).style(style), rect, buf);
-                    continue;
-                }
                 TaskListRow::Gap => continue,
                 TaskListRow::ShowMore => {
                     state.row_hits.push((RowTarget::ShowMore, background));
