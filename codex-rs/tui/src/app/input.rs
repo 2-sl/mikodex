@@ -846,14 +846,6 @@ impl App {
                 return;
             }
         }
-            {
-                self.open_agents_overview(app_server);
-                return;
-            }
-            if self.chat_widget.is_read_only_view() {
-                return;
-            }
-        }
 
         if self.scrollback_cycle_pending()
             && !crate::key_hint::ctrl(KeyCode::Char('c')).is_press(key_event)
