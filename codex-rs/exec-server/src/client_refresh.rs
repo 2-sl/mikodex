@@ -231,8 +231,43 @@ impl LazyRemoteExecServerClient {
         client.environment_status().await.map(drop)
     }
 
+    /// Run one shared setup operation. Registry failures have their own bounded retry policy;
+    /// only transient transport or initialization failures admit another physical attempt.
+    pub(super) fn connect_with_retry<'a>(
+        &'a self,
+        attempt: &'a ConnectionAttempt,
+    ) -> BoxFuture<'a, ConnectionResult> {
+        Box::pin(async move {
+            let mut provisioning_deadline = None;
+            let mut result = self.connect_once(attempt, &mut provisioning_deadline).await;
+            if !self.can_reconnect() || !retry_startup_transport(&result) {
+                return result;
+            }
+            let deadline = Instant::now() + STARTUP_TRANSPORT_RETRY_TIMEOUT;
+            let retry_key = uuid::Uuid::new_v4().to_string();
+            let mut retry = 0;
+            loop {
+                let delay = registry_recovery_retry_delay(&retry_key, retry);
+                retry = retry.saturating_add(1);
+                tokio::select! {
+                    biased;
+                    _ = attempt.cancelled.cancelled() => return Err(Arc::new(ExecServerError::Disconnected("connection attempt was superseded".to_string()))),
+                    _ = sleep(delay.min(deadline.saturating_duration_since(Instant::now()))) => {},
+                }
+                if Instant::now() >= deadline {
+                    return result;
+                }
+                // Bound retry admission, not the duration of a registry or transport phase.
+                result = self.connect_once(attempt, &mut provisioning_deadline).await;
+                if !retry_startup_transport(&result) {
+                    return result;
+                }
+            }
+        })
+    }
+
     #[tracing::instrument(name = "mikodex.exec_server.remote.connect", skip_all)]
-    pub(super) fn connect_once<'a>(
+    fn connect_once<'a>(
         &'a self,
         attempt: &'a ConnectionAttempt,
         provisioning_deadline: &'a mut Option<Instant>,
