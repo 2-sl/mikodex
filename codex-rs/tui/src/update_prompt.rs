@@ -70,7 +70,7 @@ pub(crate) async fn run_update_prompt_if_needed(
     })?;
 
     tui.discard_pending_input_before_interactive_screen()?;
-    let mut events = tui.input_stream();
+    let mut events = tui.event_stream_with_input_gate();
 
     while !screen.is_done() {
         events.dialog_status.set(Some(StartupDialog::Update));
