@@ -105,6 +105,10 @@ impl EmptyStateAnimation {
         self.eligible
     }
 
+    pub(crate) fn invalidate_window_size(&mut self) {
+        self.logo_renderer = Renderer::default();
+    }
+
     pub(crate) fn start_fresh(&mut self) {
         self.cancel_replay();
         self.invalidate_window_size();
@@ -256,7 +260,7 @@ impl EmptyStateAnimation {
         self.chat_background_last_frame = None;
     }
 
-    pub(crate) fn cancel_replay(&mut self) {
+    pub(crate) fn cancel_replay(&mut self) -> bool {
         self.stage = None;
         let was_replaying = std::mem::take(&mut self.replaying);
         self.pause_clock();

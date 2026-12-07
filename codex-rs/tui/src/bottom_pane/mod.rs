@@ -377,7 +377,7 @@ impl BottomPane {
         self.composer.command_reference_items()
     }
 
-    pub(crate) fn set_mention_usage_home(
+    pub(crate) fn set_picker_usage_home(
         &mut self,
         codex_home: &std::path::Path,
         persistence: codex_config::types::HistoryPersistence,

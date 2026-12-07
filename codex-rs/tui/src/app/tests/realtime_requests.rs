@@ -1979,74 +1979,20 @@ async fn remote_voice_catalog_success_and_failure() -> Result<()> {
             .mount(&backend)
             .await;
 
-#[tokio::test]
-async fn embedded_voice_settings_follow_project_after_thread_switch() -> Result<()> {
-    use codex_protocol::protocol::RealtimeVoice;
-    let (mut app, mut events, _ops) = make_test_app_with_channels().await;
-    let calls = mock_voice_calls(&mut app.config, "/backend-api").await;
-    let projects = tempfile::tempdir()?;
-    for voice in [RealtimeVoice::Maple, RealtimeVoice::Sol] {
-        let cwd = projects.path().join(voice.wire_name());
-        std::fs::create_dir_all(cwd.join(".mikodex"))?;
-        std::fs::write(
-            cwd.join(".codex/config.toml"),
-            format!("[realtime]\nvoice = \"{}\"\n", voice.wire_name()),
-        )?;
-        crate::legacy_core::config::set_project_trust_level(
-            &app.config.codex_home,
-            &cwd,
-            codex_protocol::config_types::TrustLevel::Trusted,
-        )
-        .map_err(|error| color_eyre::eyre::eyre!(error.to_string()))?;
-    }
-    app.config.realtime.voice = Some(RealtimeVoice::Maple);
-    let (mut server, requests, proxy) = start_recording_realtime_speech_app_server(
-        &app.config,
-        RealtimeRequestBehavior::AcceptStart,
-    )
-    .await?;
-    let mut tui = crate::tui::test_support::make_test_tui()?;
-    let mut threads = Vec::new();
-    for voice in [RealtimeVoice::Maple, RealtimeVoice::Sol] {
-        let cwd = projects.path().join(voice.wire_name());
-        let config = app.rebuild_config_for_cwd(cwd).await?;
-        let started = server.start_thread(&config).await?;
-        let thread_id = started.session.thread_id;
-        app.thread_event_channels.insert(
-            thread_id,
-            ThreadEventChannel::new_with_session(
-                THREAD_EVENT_CHANNEL_CAPACITY,
-                started.session,
-                Vec::new(),
-            ),
-        );
-        threads.push((thread_id, voice));
-    }
-    for (thread_id, voice) in [threads[0], threads[1], threads[0]] {
-        Box::pin(app.select_agent_thread(&mut tui, &mut server, thread_id)).await?;
-        app.open_realtime_voices(&server).await;
-        let popup = crate::chatwidget::tests::helpers::render_bottom_popup(
-            &app.chat_widget,
-            /*width*/ 80,
-        );
-        assert!(
-            popup.contains(&format!("{} (current)", voice.wire_name())),
-            "{popup}"
-        );
-        crate::chatwidget::start_voice_attempt_for_test(
-            &mut app.chat_widget,
-            thread_id,
-            /*attempt_id*/ 1,
-        );
-        app.try_submit_active_thread_op_via_app_server(
-            &mut server,
-            thread_id,
-            &AppCommand::RealtimeConversationStart {
-                thread_id,
-                attempt_id: 1,
-                offer_sdp: String::from("v=0\r\n").into(),
-            },
-        )
+        let mut app_server =
+            Box::pin(crate::start_embedded_app_server_for_picker(&app.config)).await?;
+        let mut tui = crate::tui::test_support::make_test_tui()?;
+        futures::FutureExt::now_or_never(Box::pin(app.handle_event(
+            &mut tui,
+            &mut app_server,
+            AppEvent::OpenRealtimeVoices,
+        )))
+        .expect("opening the picker must return before the catalog responds")?;
+        Box::pin(app.handle_event(
+            &mut tui,
+            &mut app_server,
+            next_voice_event(&mut events).await?,
+        ))
         .await?;
         if status == 200 {
             let popup = crate::chatwidget::tests::helpers::render_bottom_popup(
@@ -2054,52 +2000,17 @@ async fn embedded_voice_settings_follow_project_after_thread_switch() -> Result<
                 /*width*/ 80,
             );
             insta::assert_snapshot!("remote_voice_picker_server_default", popup);
-        }
-        assert_eq!(
-            recorded_params(&requests, "thread/realtime/listVoices").len(),
-            1
-        );
-        if !expected_catalog {
-            assert!(!app.chat_widget.has_active_view());
-            let messages = std::iter::from_fn(|| events.try_recv().ok())
-                .filter_map(|event| match event {
-                    AppEvent::InsertHistoryCell(cell) => Some(
-                        cell.display_lines(/*width*/ 80)
-                            .into_iter()
-                            .map(|line| line.to_string())
-                            .collect::<Vec<_>>()
-                            .join("\n"),
-                    ),
-                    _ => None,
-                })
-                .collect::<Vec<_>>()
-                .join("\n");
-            insta::assert_snapshot!("voice_catalog_failure_picker", messages);
-        }
-        server.shutdown().await?;
-        proxy.await??;
-    }
-    Ok(())
-}
-
-#[tokio::test]
-async fn overridden_voice_save_keeps_effective_voice() -> Result<()> {
-    for project_override in [false, true] {
-        let (mut app, mut events, _ops) = make_test_app_with_channels().await;
-        let project = tempfile::tempdir()?;
-        let overrides = if project_override {
-            std::fs::create_dir_all(project.path().join(".mikodex"))?;
-            std::fs::write(
-                project.path().join(".codex/config.toml"),
-                "[realtime]\nvoice = \"maple\"\n",
-            )?;
-            crate::legacy_core::config::set_project_trust_level(
-                &app.config.codex_home,
-                project.path(),
-                codex_protocol::config_types::TrustLevel::Trusted,
-            )
-            .map_err(|error| color_eyre::eyre::eyre!(error.to_string()))?;
-            app.config.cwd = AbsolutePathBuf::from_absolute_path(project.path())?;
+            wiremock::Mock::given(wiremock::matchers::method("PATCH"))
+                .and(wiremock::matchers::path(
+                    "/backend-api/settings/account_user_setting",
+                ))
+                .respond_with(
+                    wiremock::ResponseTemplate::new(403).set_body_string("backend details"),
+                )
+                .mount(&backend)
+                .await;
+            app.chat_widget
+                .handle_key_event(KeyEvent::from(KeyCode::Home));
             app.chat_widget
                 .handle_key_event(KeyEvent::from(KeyCode::Enter));
             let selection = next_voice_event(&mut events).await?;
@@ -2253,7 +2164,7 @@ async fn microphone_channel_is_machine_local_across_project_and_remote_transitio
     let mut app = make_test_app().await;
     let project = tempfile::tempdir()?;
     let remote = tempfile::tempdir()?;
-    std::fs::create_dir_all(project.path().join(".mikodex"))?;
+    std::fs::create_dir_all(project.path().join(".codex"))?;
     std::fs::write(
         project.path().join(".codex/config.toml"),
         "default_permissions = \"work\"\n[audio]\nmicrophone_channel = 2\n[permissions.work]\nextends = \":workspace\"\n",

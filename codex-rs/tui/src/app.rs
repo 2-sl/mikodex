@@ -1126,6 +1126,16 @@ impl App {
             }
         }
         let screen_size = tui.screen_size_for_event(&event)?;
+        let draws_history = matches!(
+            event,
+            TuiEvent::Draw | TuiEvent::Resume | TuiEvent::Resize(_) | TuiEvent::FocusGained
+        );
+        let defer_inline_draw = draws_history
+            && self.overlay.is_none()
+            && !self.reconnect.offline
+            && !tui.is_owned_screen()
+            && self.chat_widget.has_pending_stream_consolidation()
+            && !self.chat_widget.has_active_modal();
         if matches!(&event, TuiEvent::Resize(_) | TuiEvent::FocusLost) {
             self.agents_overview.cancel_details_divider_drag();
         }
@@ -1645,6 +1655,10 @@ impl App {
     }
 
     fn render_chat_widget_frame(&mut self, tui: &mut tui::Tui, screen_size: Size) -> Result<Rect> {
+        self.render_chat_frame(tui, screen_size, true)
+    }
+
+    fn render_chat_frame(&mut self, tui: &mut tui::Tui, screen_size: Size, preserve_pet: bool) -> Result<Rect> {
         self.ensure_agents_overview_sidebar_view();
         if let Some(view) = self.agents_overview.sidebar_view.as_mut() {
             view.set_docked_focus(self.agents_overview.sidebar_focused);
@@ -1705,6 +1719,7 @@ impl App {
             self.maybe_run_resize_reflow(tui, screen_size)?;
         }
         let hud = self.workspace_hud(tui, screen_size.into());
+        let mut rendered_area = Rect::default();
         self.with_chat_widget_frame(conversation_width, |desired_height, chat_widget| {
             let desired_height = if dashboard_visible {
                 screen_size.height

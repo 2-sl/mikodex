@@ -268,6 +268,8 @@ fn background_only_keeps_logo_visible_and_composer_shaded() {
         insta::assert_snapshot!(format!("Logo {ink:?}, composer {fill:?}"), @"Logo {Reset}, composer Some(Rgb(201, 212, 225))");
     });
 
+}
+
 #[test]
 fn default_logo_keeps_color_when_osc_palette_is_unavailable() {
     terminal_palette::with_test_default_colors(
@@ -477,7 +479,7 @@ fn onboarding_keeps_full_color_after_budget_and_pause() {
             let start = Instant::now();
             let mut animation = EmptyStateAnimation::default();
             // At 2x density, 22 × 51 physical pixels per cell are 11 × 25.5 logical pixels.
-            animation.renderer.get_or_insert_default().window_size =
+            animation.logo_renderer.window_size =
                 Some(crossterm::terminal::WindowSize {
                     columns: 80,
                     rows: 40,

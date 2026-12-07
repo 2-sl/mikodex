@@ -5,6 +5,7 @@
 //! loop.
 
 use super::*;
+use futures::TryFutureExt;
 #[cfg(test)]
 use codex_config::ConfigLayerSource;
 use crate::app_event::TuiPreference;
@@ -1492,6 +1493,7 @@ mod tests {
     use std::sync::Arc;
 
     use super::*;
+
     use crate::app::test_support::app_enabled_in_effective_config;
     use crate::app::test_support::make_test_app;
     use crate::legacy_core::config::edit::ConfigEdit;

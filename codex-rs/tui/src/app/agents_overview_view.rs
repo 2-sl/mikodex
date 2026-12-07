@@ -452,7 +452,7 @@ impl AgentsOverviewView {
         }
         let state = self.state();
         let editing_metadata = state.editing_metadata();
-        let help = state.help;
+        let help = state.help_top.is_some();
         let renaming = state.rename_target.is_some();
         drop(state);
 

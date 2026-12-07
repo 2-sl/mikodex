@@ -239,151 +239,6 @@ impl App {
         Ok(())
     }
 
-    pub(super) async fn handle_side_focus_key(
-        &mut self,
-        tui: &mut tui::Tui,
-        app_server: &mut AppServerSession,
-        key: KeyEvent,
-    ) -> bool {
-        let bindings = &self.keymap.app;
-        let focus_center = bindings.open_agents.is_pressed(key)
-            && self.local_settings.workspace_enabled(&self.config);
-        let left_from_main = bindings.focus_pane_left.is_pressed(key)
-            && self.agents_overview.workspace.is_open()
-            && !self.sidebar_has_focus();
-        if (focus_center || left_from_main) && self.conversation_focus_available(tui) {
-            if key.kind == KeyEventKind::Press {
-                if focus_center {
-                    self.open_agents_overview(app_server);
-                } else {
-                    self.agents_overview.workspace.focus_center();
-                }
-                let activation = self
-                    .routed_key_activation
-                    .take()
-                    .unwrap_or_else(|| KeyBinding::from_event(key));
-                self.chat_widget.suppress_current_view_key_until_release(
-                    activation,
-                    Instant::now(),
-                    ActivationKeySuppression::ViewTransition,
-                );
-                tui.frame_requester().schedule_frame();
-            }
-            return true;
-        }
-        if let ChooserAction::Open(index) = action {
-            pane.choice = index;
-        }
-        pane.opening = None;
-        if let Some(creation) = &pane.creation {
-            match (&creation.state, open) {
-                (sidebar::CreationState::Waiting { .. }, true) => {}
-                (sidebar::CreationState::Waiting { .. }, false) => pane.hide(),
-                (sidebar::CreationState::Failed { cleanup, .. }, _) => {
-                    if let Some(id) = *cleanup
-                        && !self.discard_side_thread(server, id).await
-                    {
-                        return true;
-                    }
-                    let message = self
-                        .sidebar_mut()
-                        .creation
-                        .take()
-                        .and_then(|creation| creation.message);
-                    if open && let Some(parent_thread_id) = self.current_displayed_thread_id() {
-                        self.app_event_tx.send(AppEvent::StartSide {
-                            parent_thread_id,
-                            user_message: message,
-                            mode: SideStartMode::New,
-                        });
-                    } else {
-                        let pane = self.sidebar_mut();
-                        pane.choice = 0;
-                        pane.chooser_scroll = Default::default();
-                        self.restore_side_user_message(message);
-                    }
-                }
-            }
-        } else if let ChooserAction::Open(index) = action
-            && let Some(mut link) = pane.chat_tabs().file(index).cloned()
-        {
-            // The chooser opens the file. Transcript and reader links carry coordinates.
-            link.location = None;
-            if let Some(source) = self.current_displayed_thread_id() {
-                self.app_event_tx.send(AppEvent::OpenSidebarDocument {
-                    backend_id: server.backend_id(),
-                    source,
-                    link,
-                });
-            }
-        } else if matches!(action, ChooserAction::Back)
-            && let Some(tab @ (SidebarTab::Document(_) | SidebarTab::Subagents)) =
-                pane.recent_tab(/*excluding*/ None)
-        {
-            if let Err(err) = self.activate_sidebar_tab(tui, server, tab).await {
-                self.chat_widget.add_error_message(err.to_string());
-            }
-        } else {
-            let target = match action {
-                ChooserAction::Open(index) => pane.chat_tabs().choice(index),
-                ChooserAction::Back => pane.selected_chat(),
-                ChooserAction::Hide | ChooserAction::FilePath => None,
-            };
-            if let Some(id) = target {
-                let pane = self.sidebar_mut();
-                if pane
-                    .closing_chats
-                    .get(&id)
-                    .is_some_and(|task| !task.is_finished())
-                {
-                    self.chat_widget.add_info_message(
-                        "Side chat is still closing. Try again in a moment.".to_string(),
-                        /*hint*/ None,
-                    );
-                    return true;
-                }
-                let saved = !pane.chat_tabs().ids.contains(&SidebarTab::Chat(id));
-                if saved && let Some(parent) = self.current_displayed_thread_id() {
-                    let target = super::sidebar_loading::Target {
-                        backend_id: server.backend_id(),
-                        parent,
-                        child: id,
-                    };
-                    if let Err(err) = Box::pin(self.open_saved_chat(tui, server, target)).await {
-                        self.chat_widget.add_error_message(err.to_string());
-                    }
-                } else if let Err(err) = self.select_agent_thread(tui, server, id).await {
-                    self.chat_widget.add_error_message(err.to_string());
-                }
-            } else if open && let Some(parent_thread_id) = self.chat_widget.thread_id() {
-                self.app_event_tx.send(AppEvent::StartSide {
-                    parent_thread_id,
-                    user_message: None,
-                    mode: SideStartMode::New,
-                });
-            } else {
-                if open {
-                    self.chat_widget
-                        .dispatch_command(crate::slash_command::SlashCommand::Side);
-                }
-                self.sidebar_mut().hide();
-            }
-        }
-        // Selecting a chat replaces its widget. Guard the composer that will receive repeats.
-        self.guard_chooser_key(activation);
-        true
-    }
-
-    fn guard_chooser_key(&mut self, activation: Option<KeyBinding>) {
-        if let Some(activation) = activation {
-            self.chat_widget.suppress_current_view_key_until_release(
-                activation,
-                Instant::now(),
-                ActivationKeySuppression::ViewTransition,
-            );
-        }
-    }
-
     pub(super) async fn handle_dock_arrow_focus(
         &mut self,
         tui: &mut tui::Tui,
@@ -508,6 +363,31 @@ impl App {
         key: KeyEvent,
     ) -> bool {
         let bindings = &self.keymap.app;
+        let focus_center = bindings.open_agents.is_pressed(key)
+            && self.local_settings.workspace_enabled(&self.config);
+        let left_from_main = bindings.focus_pane_left.is_pressed(key)
+            && self.agents_overview.workspace.is_open()
+            && !self.sidebar_has_focus();
+        if (focus_center || left_from_main) && self.conversation_focus_available(tui) {
+            if key.kind == KeyEventKind::Press {
+                if focus_center {
+                    self.open_agents_overview(app_server);
+                } else {
+                    self.agents_overview.workspace.focus_center();
+                }
+                let activation = self
+                    .routed_key_activation
+                    .take()
+                    .unwrap_or_else(|| KeyBinding::from_event(key));
+                self.chat_widget.suppress_current_view_key_until_release(
+                    activation,
+                    Instant::now(),
+                    ActivationKeySuppression::ViewTransition,
+                );
+                tui.frame_requester().schedule_frame();
+            }
+            return true;
+        }
         let panel_focus = self.panel_focus();
         let document = if panel_focus == Some(PaneFocus::Sidebar) {
             self.sidebar()

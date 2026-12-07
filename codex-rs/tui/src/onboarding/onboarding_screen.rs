@@ -730,7 +730,7 @@ async fn run_onboarding_screen_inner(
     })?;
 
     tui.discard_pending_input_before_interactive_screen()?;
-    let mut tui_events = tui.input_stream();
+    let mut tui_events = tui.event_stream_with_input_gate();
     let mut trust_step_was_active = onboarding_screen.is_trust_step_active();
 
     let folder_connection = match (

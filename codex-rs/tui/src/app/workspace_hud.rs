@@ -24,8 +24,17 @@ impl App {
         {
             return pending.guide(&self.keymap.chords, |_| true);
         }
-        let side = self.sidebar_has_focus();
-        let can_switch = self.panel_focus().is_some() || self.switchable_side_child().is_some();
+        let center = self.workspace_center_owns_input();
+        let center_open = self.agents_overview.workspace.is_open();
+        let side = !center && self.sidebar_has_focus();
+        let panel_open = self.panel_focus().is_some();
+        let can_switch = panel_open || self.switchable_side_child().is_some();
+        let can_step = self.sidebar().is_some_and(|pane| {
+            pane.adjacent_tab(/*step*/ 1).is_some_and(|next| {
+                self.chooser_focus().is_some()
+                    || Some(next) != pane.recent_tab(/*excluding*/ None)
+            })
+        });
         let conversation = super::agents_overview_dock::conversation_viewport(self, area);
         let can_size = super::side_pane::split_layout(self, tui, conversation).is_some();
         let can_resize = can_size && side && self.zoomed_thread.is_none();

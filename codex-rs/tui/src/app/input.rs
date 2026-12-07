@@ -13,6 +13,10 @@ use crate::keymap::keymap_action_ids;
 mod select_mode;
 
 impl App {
+    pub(super) fn overlay_owns_input(&self) -> bool {
+        self.overlay.is_some()
+    }
+
     pub(super) fn handle_agents_overview_sidebar_key_event(
         &mut self,
         key_event: KeyEvent,
@@ -58,7 +62,7 @@ impl App {
         if self.focused_sidebar_chooser(tui) {
             return false;
         }
-        let rename_active = self
+        let overview_owns_input = self
             .chat_widget
             .selected_index_for_active_view(AGENTS_OVERVIEW_VIEW_ID)
             .is_some()

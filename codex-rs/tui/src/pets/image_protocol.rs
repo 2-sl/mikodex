@@ -21,66 +21,11 @@ const ESC: &str = "\x1b";
 const ST: &str = "\x1b\\";
 const KITTY_CHUNK_SIZE: usize = 4096;
 const SIXEL_CACHE_VERSION: &str = "v2";
-const ITERM2_KITTY_MIN_VERSION: (u64, u64, u64) = (3, 6, 0);
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ImageProtocol {
-    Kitty,
-    KittyLocalFile,
-    Sixel,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum PetImageSupport {
-    Supported(ImageProtocol),
-    Unsupported(PetImageUnsupportedReason),
-}
-
-impl PetImageSupport {
-    pub(crate) fn protocol(self) -> Option<ImageProtocol> {
-        match self {
-            Self::Supported(protocol) => Some(protocol),
-            Self::Unsupported(PetImageUnsupportedReason::Tmux) => {
-                crate::tui::tmux_fullscreen_image_base().map(|_| ImageProtocol::Kitty)
-            }
-            Self::Unsupported(_) => None,
-        }
-    }
-
-    pub(crate) fn unsupported_message(self) -> Option<&'static str> {
-        match self {
-            Self::Supported(_) => None,
-            Self::Unsupported(reason) => self.protocol().is_none().then(|| reason.message()),
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum PetImageUnsupportedReason {
-    Tmux,
-    Zellij,
-    Iterm2TooOld,
-    Terminal,
-}
-
-impl PetImageUnsupportedReason {
-    fn message(self) -> &'static str {
-        match self {
-            Self::Tmux => {
-                "Pets are unavailable in this tmux pane. Use fullscreen Mikodex with allow-passthrough all, or run Mikodex outside tmux."
-            }
-            Self::Zellij => {
-                "Pets are disabled in Zellij. Terminal images don’t stay reliably pane-local in Zellij. Run Mikodex outside Zellij to use pets."
-            }
-            Self::Iterm2TooOld => {
-                "Pets require iTerm2 3.6 or newer. Upgrade iTerm2 to use terminal pets."
-            }
-            Self::Terminal => {
-                "Pets aren’t available in this terminal. Terminal pets need image support, and this terminal environment doesn’t expose a supported image protocol. Try a terminal with Kitty graphics or Sixel support, or run Mikodex outside tmux."
-            }
-        }
-    }
-}
+pub(crate) use crate::terminal_capabilities::images::ImageProtocol;
+pub(crate) use crate::terminal_capabilities::images::PetImageSupport;
+#[cfg(test)]
+pub(crate) use crate::terminal_capabilities::images::PetImageUnsupportedReason;
+pub(crate) use crate::terminal_capabilities::images::detect_pet_image_support;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ProtocolSelection {

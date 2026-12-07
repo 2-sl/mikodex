@@ -433,13 +433,14 @@ fn mikodex_layout_cache_honors_runtime_entry_and_byte_limits() {
     let cells: Vec<_> = (0..3).map(|_| Arc::new(Cell::default())).collect();
     let mut cache = LayoutCache::default();
     cache.set_limits(/*max_entries*/ 2, /*max_layout_bytes*/ usize::MAX);
-    cache.begin_frame();
+    cache.begin_frame(20);
     for cell in &cells {
         let history = cell.clone() as Arc<dyn HistoryCell>;
         cache.get(
             &history,
             /*width*/ 20,
             CellPresentation {
+                bidi_layout: false,
                 summarized: false,
                 separated: false,
                 shares_prompt_background: false,
@@ -478,6 +479,7 @@ fn mikodex_collapsed_tool_timestamp_shares_its_disclosure_footer_row() {
         },
         /*width*/ 100,
         /*expanded*/ false,
+        /*bidi_layout*/ false,
         Some(shortcut),
     );
     let area = Rect::new(/*x*/ 0, /*y*/ 0, /*width*/ 100, /*height*/ 4);

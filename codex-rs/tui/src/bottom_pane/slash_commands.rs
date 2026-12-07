@@ -286,7 +286,7 @@ pub(crate) fn has_slash_command_prefix(
     // A side conversation can describe a known command as unavailable in the
     // popup, even though dispatch must continue to reject it.
     let qwerty_name = korean_keyboard_input_as_qwerty(name);
-    commands_for_input(
+    commands_for_popup(
         BuiltinCommandFlags {
             side_conversation_active: false,
             ..flags
@@ -295,13 +295,28 @@ pub(crate) fn has_slash_command_prefix(
     )
     .into_iter()
     .any(|command| {
-        fuzzy_match(command.command(), name).is_some()
+        match_command_name(command.command(), &name.to_lowercase()).is_some()
             || qwerty_name
                 .as_deref()
-                .is_some_and(|candidate| fuzzy_match(command.command(), candidate).is_some())
+                .is_some_and(|candidate| match_command_name(command.command(), &candidate.to_lowercase()).is_some())
     })
 }
 
+pub(super) enum CommandMatch {
+    Exact,
+    Prefix,
+}
+
+pub(super) fn match_command_name(command: &str, lowercase_filter: &str) -> Option<CommandMatch> {
+    let name = command.to_lowercase();
+    if name == lowercase_filter {
+        Some(CommandMatch::Exact)
+    } else if name.starts_with(lowercase_filter) {
+        Some(CommandMatch::Prefix)
+    } else {
+        None
+    }
+}
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -236,7 +236,7 @@ impl App {
     }
 
     pub(super) fn refresh_link_hover(&self, tui: &mut Tui) -> std::io::Result<()> {
-        let viewport = tui.terminal.last_known_screen_size.into();
+        let viewport: ratatui::layout::Rect = tui.terminal.last_known_screen_size.into();
         let mut sidebar_divider = false;
         let shape = if tui
             .link_hover

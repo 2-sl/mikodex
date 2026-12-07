@@ -2,6 +2,7 @@
 //! refresh cadence, including after failures. Account changes and reconnects invalidate
 //! pending billing results and disabled capability state.
 
+use super::AGENTS_OVERVIEW_VIEW_ID;
 use super::App;
 use super::background_requests::THREAD_USAGE_FETCH_TIMEOUT;
 use super::background_requests::fetch_thread_usage;

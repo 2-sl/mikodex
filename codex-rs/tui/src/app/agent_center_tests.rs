@@ -1880,6 +1880,9 @@ async fn search_sort_tab_respects_configured_list_bindings_and_rename() {
         HistorySort::Updated
     );
 
+}
+
+#[tokio::test]
 async fn mikodex_docked_agent_center_renders_latest_activity_details_once() {
     let app = make_test_app().await;
     let id = ThreadId::new();

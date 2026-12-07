@@ -516,6 +516,7 @@ impl App {
                 let request_handle = app_server.request_handle();
                 let mut thread_start_params =
                     crate::app_server_session::thread_start_params_from_config(
+                        crate::app_server_session::LaunchOverrides::for_session(&self.config, app_server.thread_params_mode()),
                         &self.config,
                         app_server.thread_params_mode(),
                         app_server.remote_cwd_override(),
@@ -534,6 +535,7 @@ impl App {
                     call_id: format!("user-command-{}", uuid::Uuid::new_v4()),
                     namespace: Some(crate::dynamic_tools::NAMESPACE.to_string()),
                     tool: "create_user_child_thread".to_string(),
+                    supported_result_format: None,
                     arguments: serde_json::json!({"prompt": prompt}),
                 };
                 tokio::spawn(async move {
@@ -4475,6 +4477,16 @@ impl App {
                         "Could not save TUI preference: {error}"
                     )),
                 }
+                tui.frame_requester().schedule_frame();
+            }
+            AppEvent::SaveReasoningSummary { backend, summary } => {
+                if backend == app_server.backend_id() {
+                    self.update_reasoning_summary(app_server, Some(summary)).await;
+                }
+                tui.frame_requester().schedule_frame();
+            }
+            AppEvent::RefreshConfigReasoningSummary => {
+                self.update_reasoning_summary(app_server, /*requested*/ None).await;
                 tui.frame_requester().schedule_frame();
             }
             AppEvent::PersistAgentsOverviewGrouping(grouping) => {

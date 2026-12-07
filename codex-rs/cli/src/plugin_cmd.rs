@@ -786,10 +786,6 @@ async fn plugin_command_context_from_config(
     config: Config,
     marketplace_name: Option<&str>,
 ) -> Result<PluginCommandContext> {
-    let codex_home = find_codex_home().context("failed to resolve MIKODEX_HOME")?;
-    let config = Config::load_with_cli_overrides(overrides)
-        .await
-        .context("failed to load configuration")?;
     let plugins_input = config.plugins_config_input();
     let auth_manager = load_cli_auth_manager(&config).await?;
     let auth = auth_manager.auth().await;

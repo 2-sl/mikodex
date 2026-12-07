@@ -192,6 +192,15 @@ pub(super) struct AgentsOverviewState {
 }
 
 impl AgentsOverviewState {
+    pub(super) fn cloud_refresh_pending(&self, owner: BackendId) -> bool {
+        (self.active_refresh_recent && self.active_refresh.is_some_and(|(_, id)| id == owner))
+            || self
+                .discovery
+                .get(&owner)
+                .is_some_and(AgentsOverviewDiscovery::has_cloud_refresh_pending)
+    }
+
+
     pub(super) fn cancel_details_divider_drag(&mut self) {
         self.details_divider_drag = None;
         let mut view = self
@@ -323,6 +332,29 @@ impl App {
         drop(view);
         tui.frame_requester().schedule_frame();
         true
+    }
+
+    /// Read the selected row from its host, even while a dialog has focus.
+    pub(super) fn overview_selected_index(&self) -> Option<usize> {
+        let workspace = &self.agents_overview.workspace;
+        if workspace.is_open() {
+            return workspace.selected_index();
+        }
+        if let Some(view) = self.agents_overview.sidebar_view.as_ref() {
+            return view.selected_index();
+        }
+        self.chat_widget
+            .selected_index_for_present_view(AGENTS_OVERVIEW_VIEW_ID)
+    }
+
+    pub(super) fn overview_selected_thread_id(&self) -> Option<ThreadId> {
+        let index = self.overview_selected_index()?;
+        self.agents_overview.visible_thread_ids.get(index).copied()
+    }
+
+    pub(super) fn agents_overview_has_focus(&self) -> bool {
+        self.workspace_center_owns_input()
+            || self.chat_widget.active_view_is(AGENTS_OVERVIEW_VIEW_ID)
     }
 
     pub(super) fn open_agents_overview(&mut self, app_server: &AppServerSession) {

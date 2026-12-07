@@ -734,21 +734,9 @@ impl StatusReport {
     ) -> [StatusTab; Self::TAB_TITLES.len()] {
         let available_width = usize::from(width);
         if available_width == 0 {
-            return Vec::new();
+            return Default::default();
         }
-        let mut lines = Vec::new();
-
-        let account_value = self.account.as_ref().map(|account| match account {
-            StatusAccountDisplay::ChatGpt { email, plan, .. } => match (email, plan) {
-                (Some(email), Some(plan)) => format!("{email} ({plan})"),
-                (Some(email), None) => email.clone(),
-                (None, Some(plan)) => plan.clone(),
-                (None, None) => "ChatGPT".to_string(),
-            },
-            StatusAccountDisplay::ApiKey => {
-                "API key configured (run mikodex login to use ChatGPT)".to_string()
-            }
-        });
+        let tabbed = matches!(layout, StatusLayout::Tabs);
 
         #[expect(clippy::expect_used)]
         let rate_limit_state = self

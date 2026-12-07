@@ -224,13 +224,20 @@ impl CommandPopup {
         self.filtered().into_iter().map(|(c, _)| c).collect()
     }
 
+    /// With no actionable selection, don't reinterpret a disabled offline row
+    /// or a lost highlight as a request to submit the underlying draft.
+    pub(crate) fn blocks_submit_fallback(&self) -> bool {
+        (self.disconnected || self.state.selected_idx.is_none())
+            && !self.filtered_items().is_empty()
+    }
+
     /// Return the same available command names and descriptions shown by the slash popup.
     pub(crate) fn command_reference_items(&self) -> Vec<(String, String)> {
         self.commands
             .iter()
             .filter(|command| {
-                !matches!(command, CommandItem::Builtin(cmd) if ALIAS_COMMANDS.contains(cmd))
-                    && !self.is_unavailable(command)
+                !matches!(command, CommandItem::Builtin(cmd) if ALIAS_COMMANDS.iter().any(|(alias, _)| alias == cmd))
+                    && (!self.side_conversation_active || matches!(command, CommandItem::Builtin(cmd) if cmd.available_in_side_conversation()))
             })
             .map(|item| {
                 let description = if matches!(item, CommandItem::Builtin(SlashCommand::Daybreak)) {

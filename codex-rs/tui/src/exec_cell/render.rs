@@ -280,7 +280,7 @@ impl HistoryCell for ExecCell {
         if self.is_exploring_cell() {
             self.exploring_display_lines(width)
         } else {
-            let mut lines = self.command_display_lines(width);
+            let mut lines = self.command_display(width, "Running").lines;
             if let Some(call) = self.group.calls.first()
                 && let Some(timestamp) = self.timestamp_for(&call.call_id)
             {

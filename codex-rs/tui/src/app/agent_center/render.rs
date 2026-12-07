@@ -1,6 +1,5 @@
 //! Status tabs, task rows, the rename editor and details share a wide/narrow layout.
 
-use super::hints::hint_line;
 use super::super::super::panel_separators;
 use super::*;
 use crate::bottom_pane::render_filled_tab_bar;
@@ -63,6 +62,16 @@ struct CenterLayout {
 }
 
 impl AgentsOverviewView {
+    pub(super) fn layout_center_help(&self, area: Rect, top: usize) -> Paragraph<'static> {
+        let lines = self.center_help_lines(area.width);
+        let mut state = self.state();
+        state.scroll_area = area;
+        state.scroll_limit = lines.len().saturating_sub(usize::from(area.height));
+        let top = top.min(state.scroll_limit);
+        state.help_top = Some(top);
+        Paragraph::new(lines).scroll((top as u16, 0))
+    }
+
     fn docked_details_height(&self, area_height: u16) -> u16 {
         let default_height =
             (u32::from(area_height) * 2 / 5).clamp(12, 26) as u16;
@@ -268,8 +277,20 @@ impl Renderable for AgentsOverviewView {
         let layout = self.center_layout(area);
         let inset =
             |area: Rect| area.inner(Margin::new(/*horizontal*/ 2, /*vertical*/ 0));
-        let footer_hints = self.center_footer_hints();
+        let help_top = {
+            let mut state = self.state();
+            state.list_area = layout.list;
+            state.help_area = layout.body;
+            state.help_top
+        };
+        let help = help_top.is_some();
+        if let Some(top) = help_top {
+            self.layout_center_help(layout.body, top)
+                .render(layout.body, buf);
+        }
         let mut state = self.state();
+        state.row_hits.clear();
+        let header_active = self.hint_focus.is_active() && !help;
         let stacked_details = layout.gap.height == 1 && layout.gap.width > 1;
         state.details_divider_area = stacked_details.then_some(layout.gap);
         state.docked_area_height = layout.list.height + layout.gap.height + layout.details.height;
@@ -279,12 +300,10 @@ impl Renderable for AgentsOverviewView {
             state.docked_details_resizing = false;
         }
         let resizing_details = state.docked_details_resizing;
-        let filter_keys = if state.editing_metadata() {
+        let filter_keys = if !header_active || state.editing_metadata() {
             String::new()
         } else {
             self.center_filter_hint()
-        } else {
-            String::new()
         };
         const DIRECTORY: &str = "Directory";
         let grouping = match state.grouping {
@@ -328,11 +347,11 @@ impl Renderable for AgentsOverviewView {
         line(
             vec![
                 if self.docked_focus {
-                    "Agent command center".cyan().bold()
+                    title.to_owned().cyan().bold()
                 } else {
-                    "Agent command center".bold()
+                    title.to_owned().bold()
                 },
-                format!("  Group: {grouping}  {group_key}").dim(),
+                group_label.dim(),
             ],
             inset(layout.header),
             buf,

@@ -505,7 +505,9 @@ async fn run_remove(config_overrides: &CliConfigOverrides, remove_args: RemoveAr
     validate_server_name(&name)?;
 
     let codex_home = find_codex_home().context("failed to resolve MIKODEX_HOME")?;
-    let mut servers = load_global_mcp_servers(&codex_home)
+    let removed = ConfigEditsBuilder::new(&codex_home)
+        .remove_mcp_server(&name)
+        .apply_and_report_change()
         .await
         .with_context(|| format!("failed to write MCP servers to {}", codex_home.display()))?;
 

@@ -2,6 +2,8 @@
 
 use super::App;
 use super::agents_overview::AGENTS_OVERVIEW_VIEW_ID;
+
+pub(super) const MIN_SPLIT_WIDTH: u16 = 100;
 use super::side_companion::SideCompanion;
 use super::sidebar;
 use super::sidebar::PaneFocus;
@@ -329,7 +331,7 @@ pub(super) fn sidebar_areas(app: &App, tui: &Tui, area: Rect, fraction: f64) -> 
     let preview_percent = preview_width.map(|width| width_percent(width, area.width));
     let saved = app.local_settings.tui.sidebar_width_percent;
     let default_width = if target.is_some_and(|target| {
-        matches!(target.content, sidebar::SidebarContent::Chat(_))
+        matches!(target, ResizeTarget::Sidebar { content: sidebar::SidebarContent::Chat(_), .. })
     }) {
         area.width / 2
     } else {
@@ -577,53 +579,12 @@ impl App {
             self.divider_drag = None;
             tui.frame_requester().schedule_frame();
         }
-        match mouse.kind {
-            Down(Left) => {
-                let Some(divider) = self
-                    .conversation_frame
-                    .divider_area()
-                    .filter(|area| area.contains((mouse.column, mouse.row).into()))
-                else {
-                    return Ok(false);
-                };
-                let screen = tui.prepare_draw_size()?.into();
-                if !self.divider_is_settled(tui, screen) {
-                    // The painted divider still owns this press while it moves.
-                    return Ok(true);
-                }
-                let screen =
-                    super::agents_overview_dock::conversation_viewport(self, screen);
-                let Some(target) = self.sidebar_resize_target() else {
-                    return Ok(false);
-                };
-                let width = screen.right() - divider.right();
-                self.divider_drag = Some(DividerDrag {
-                    target,
-                    screen,
-                    press: mouse.column,
-                    initial_width: width,
-                    width,
-                    // Both panes share the divider. Reflowing either can move terminal-owned
-                    // image pixels across it, so defer both layouts until release.
-                    guide_only: !tui.retained_images.is_empty(),
-                });
-                self.cancel_pending_key_chord();
-            }
-            Drag(Left) | Up(Left) => {
-                let Some(mut drag) = self.divider_drag.take() else {
-                    return Ok(false);
-                };
-                let screen = super::agents_overview_dock::conversation_viewport(
-                    self,
-                    tui.prepare_draw_size()?.into(),
-                );
-                if drag.matches(screen, self) && visible_split(self, tui, screen).is_some() {
-                    let width = i32::from(drag.initial_width) + i32::from(drag.press)
-                        - i32::from(mouse.column);
-                    let width = sidebar_width(width, screen.width);
-                    let changed = drag.width != width;
-                    drag.width = width;
-                    if mouse.kind == Drag(Left) {
+        if let Some(mut drag) = self.divider_drag {
+            let released = match event {
+                TuiEvent::Mouse(mouse) if mouse.kind == Drag(Left) => {
+                    let width = drag.width_at(mouse.column);
+                    if drag.width != width {
+                        drag.width = width;
                         self.divider_drag = Some(drag);
                         tui.frame_requester().schedule_frame();
                     }

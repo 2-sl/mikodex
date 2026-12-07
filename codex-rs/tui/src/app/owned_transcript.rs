@@ -277,6 +277,15 @@ impl App {
         tui: &mut tui::Tui,
         screen_size: Size,
     ) -> Result<Rect> {
+        self.render_owned_frame(tui, screen_size, /*preserve_pet*/ true)
+    }
+
+    pub(super) fn render_owned_frame(
+        &mut self,
+        tui: &mut tui::Tui,
+        screen_size: Size,
+        preserve_pet: bool,
+    ) -> Result<Rect> {
         self.ensure_agents_overview_sidebar_view();
         self.transcript_view.image_protocol = self.prepare_frame_images(tui);
         let frames = tui.frame_requester();
@@ -316,9 +325,23 @@ impl App {
         {
             self.agents_overview.command_reference_focused = false;
         }
+        let viewport = full_viewport;
+        let workspace = &mut self.agents_overview.workspace;
+        let fraction = workspace.motion.advance(
+            workspace.is_open(),
+            (self.local_settings.tui.animations && viewport.width >= 86).then(|| frames.clone()),
+        );
+        workspace.fraction = Some(fraction);
+        let (center, available) = if caller_inset.is_none() && agents_dock.is_none() && fraction > 0.0 {
+            self.workspace_areas(viewport)
+        } else {
+            (None, Some(viewport))
+        };
+        self.conversation_frame.command_center = center;
+        let content = available.unwrap_or_default();
         let conversation_viewport = agents_dock
             .as_ref()
-            .map_or(full_viewport, |dock| dock.conversation);
+            .map_or(content, |dock| dock.conversation);
         let command_items = agents_dock
             .as_ref()
             .filter(|dock| !dock.command_reference.is_empty())
@@ -355,6 +378,21 @@ impl App {
             }
             None => (None, None),
         };
+        let restore_header = (layout.is_none()
+            && strip.is_none()
+            && caller_inset.is_none()
+            && conversation_viewport.width >= 4
+            && conversation_viewport.height >= 2
+            && self.conversation_focus_available(tui)
+            && !self.reconnect.offline
+            && self.chat_widget.sidebar_chooser_available()
+            && self.sidebar().is_some_and(|pane| {
+                pane.hidden_content().is_some()
+                    || (self.zoomed_thread.is_none()
+                        && conversation_viewport.width < side_pane::MIN_SPLIT_WIDTH
+                        && pane.visible_content().is_some())
+            }))
+        .then(|| side_pane::tab_and_body(conversation_viewport));
         let mut prepared =
             self.prepare_conversation(conversation_viewport, caller_inset.or(live), &frames);
         self.conversation_frame.sidebar = layout;
@@ -365,7 +403,7 @@ impl App {
         let divider = self.conversation_frame.divider_area();
         if self.divider_drag.is_some_and(|drag| {
             divider.is_none()
-                || !drag.matches(conversation_viewport, self)
+                || !drag.valid(full_viewport, self, tui)
                 || !self.conversation_focus_available(tui)
         }) {
             self.divider_drag = None;

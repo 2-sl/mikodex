@@ -104,7 +104,7 @@ async fn run_startup_hooks_review_app(
     draw_view(tui, &view, &chord_matcher, &keymap)?;
 
     tui.discard_pending_input_before_interactive_screen()?;
-    let mut tui_events = tui.input_stream();
+    let mut tui_events = tui.event_stream_with_input_gate();
 
     loop {
         tui_events.dialog_status.set(Some(StartupDialog::Hooks));

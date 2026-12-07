@@ -176,6 +176,9 @@ impl Default for LayoutCache {
     fn default() -> Self {
         Self {
             entries: Vec::new(),
+            images: Default::default(),
+            viewport_height: 0,
+            document_resize_preview: false,
             frame: 0,
             render_state: None,
             max_entries: DEFAULT_MAX_CACHED_ENTRIES,

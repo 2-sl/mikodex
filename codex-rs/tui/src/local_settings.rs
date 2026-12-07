@@ -58,6 +58,7 @@ impl LocalSettings {
             ),
             tui: Tui {
                 default_hosts: Default::default(),
+                default_cloud_environments: Default::default(),
                 notification_settings: config.tui_notifications.clone(),
                 animations: config.animations,
                 screen_reader_detection_done: None,

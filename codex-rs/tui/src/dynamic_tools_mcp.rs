@@ -130,7 +130,6 @@ impl DynamicToolMcpServer {
         app_event_tx: AppEventSender,
         status_updates: broadcast::Sender<ThreadStatusChangedNotification>,
         worktrees: Option<crate::managed_worktree_tools::ManagedWorktreeTools>,
-        worktrees: Option<crate::managed_worktree_tools::ManagedWorktreeTools>,
         sidebar_backend: Option<crate::backend_id::BackendId>,
         task_lineage: TaskLineageStore,
     ) -> std::io::Result<Self> {
@@ -158,7 +157,6 @@ impl DynamicToolMcpServer {
             features,
             status_updates,
             server_config: server_config.clone(),
-            worktrees,
             worktrees,
             sidebar_backend,
             sidebar_pending_slots: Arc::new(Semaphore::new(open_in_codex::MAX_PENDING_DOCUMENTS)),
