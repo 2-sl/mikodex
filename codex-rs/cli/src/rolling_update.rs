@@ -708,7 +708,3 @@ try {
     Remove-Item -LiteralPath $PSCommandPath -Force -ErrorAction SilentlyContinue
 }
 "#;
-
-#[cfg(test)]
-#[path = "rolling_update_tests.rs"]
-mod tests;

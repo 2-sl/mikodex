@@ -74,7 +74,6 @@ fn completed_patch_restores_rich_diff_and_styles() {
             status: PatchApplyStatus::Completed,
         },
         &cwd,
-        None,
     );
 
     assert_eq!(actual.len(), 1);
@@ -105,7 +104,6 @@ fn unfinished_and_rejected_patches_keep_their_outcome() {
                 status,
             },
             &cwd,
-            None,
         )
     })
     .flat_map(|cell| cell.display_lines(/*width*/ 80))
@@ -136,6 +134,7 @@ fn tool_and_notice_projection_uses_normal_transcript_presentation() {
         input_images: Vec::new(),
         imagegen_request_id: None,
         generation_id: None,
+        image_metadata: Default::default(),
     };
     let items = vec![
         ThreadItemPayload::EnteredReviewMode {
@@ -178,7 +177,7 @@ fn tool_and_notice_projection_uses_normal_transcript_presentation() {
     ];
     let rendered = items
         .into_iter()
-        .flat_map(|item| cells(item, &cwd, None))
+        .flat_map(|item| cells(item, &cwd))
         .flat_map(|cell| cell.display_lines(/*width*/ 80))
         .map(|line| line.to_string())
         .collect::<Vec<_>>()

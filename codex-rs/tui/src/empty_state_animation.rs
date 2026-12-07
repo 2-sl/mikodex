@@ -25,6 +25,7 @@ use image::imageops::FilterType;
 use ratatui::buffer::Buffer;
 use ratatui::layout::Position;
 use ratatui::layout::Rect;
+use ratatui::layout::Size;
 use ratatui::style::Color;
 use ratatui::style::Modifier;
 use ratatui::widgets::Widget;
@@ -106,6 +107,7 @@ impl EmptyStateAnimation {
 
     pub(crate) fn start_fresh(&mut self) {
         self.cancel_replay();
+        self.invalidate_window_size();
         self.eligible = true;
         self.spin_elapsed = Duration::ZERO;
         self.last_frame = None;
@@ -256,8 +258,9 @@ impl EmptyStateAnimation {
 
     pub(crate) fn cancel_replay(&mut self) {
         self.stage = None;
-        self.replaying = false;
+        let was_replaying = std::mem::take(&mut self.replaying);
         self.pause_clock();
+        was_replaying
     }
 
     /// Leave mouse input to the composer; the sprite animates continuously on its own.
@@ -489,9 +492,11 @@ impl EmptyStateAnimation {
             return;
         }
         let default_background = terminal_palette::default_bg();
-        // Terminal palette queries may be unavailable over SSH even when ANSI colors work.
-        // Use the advertised color depth independently; the fallback background is set below.
-        let color_level = terminal_palette::effective_stdout_color_level();
+        let color_level = if default_background.is_some() {
+            terminal_palette::effective_stdout_color_level()
+        } else {
+            terminal_palette::StdoutColorLevel::Unknown
+        };
         let background = default_background.unwrap_or((15, 20, 37));
         let foreground = terminal_palette::default_fg().unwrap_or((210, 221, 235));
         let lighting = Lighting::terminal(foreground, background);
@@ -535,10 +540,14 @@ impl EmptyStateAnimation {
         only_blank_cells: bool,
         paint_cell_backgrounds: bool,
     ) {
-        // Default-color queries and color-depth detection are independent. SSH terminals can
-        // render RGB colors without replying to the OSC 10/11 palette query.
-        let color_level = terminal_palette::effective_stdout_color_level();
-        let background = terminal_palette::default_bg().unwrap_or((15, 20, 37));
+        let background = terminal_palette::default_bg();
+        let foreground = terminal_palette::default_fg();
+        let color_level = if background.is_some() && foreground.is_some() {
+            terminal_palette::effective_stdout_color_level()
+        } else {
+            terminal_palette::StdoutColorLevel::Unknown
+        };
+        let background = background.unwrap_or((15, 20, 37));
         self.paint_image(
             area,
             buffer,

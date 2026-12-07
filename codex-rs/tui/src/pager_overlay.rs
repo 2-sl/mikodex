@@ -15,7 +15,6 @@ mod transcript_tests;
 use std::io::Result;
 use std::sync::Arc;
 
-use crate::app::panel_layout::PanelLayoutEditor;
 use crate::chatwidget::ActiveCellTranscriptKey;
 use crate::history_cell::HistoryCell;
 use crate::key_hint;
@@ -46,11 +45,10 @@ pub(crate) enum Overlay {
     Transcript(TranscriptOverlay),
     Static(StaticOverlay),
     Analytics(Box<crate::analytics::AnalyticsView>),
-    PanelLayoutEditor(PanelLayoutEditor),
 }
 
 impl Overlay {
-    /// Use for input routing. Only the coding transcript should receive live thread history.
+    /// The transcript currently receiving input, if any.
     pub(crate) fn input_transcript(&self) -> Option<&TranscriptOverlay> {
         match self {
             Self::Transcript(view) => Some(view),
@@ -63,11 +61,12 @@ impl Overlay {
         keymap: PagerKeymap,
         copy_on_select: bool,
         mouse_scroll_speed: f64,
+        bidi_layout: bool,
     ) -> Self {
         let mut overlay = TranscriptOverlay::new(cells, keymap);
+        overlay.view.bidi_layout = bidi_layout;
         overlay.view.copy_on_select = copy_on_select;
         overlay.view.mouse_scroll_speed = mouse_scroll_speed;
-        overlay.view.primary_selection = crate::clipboard_copy::primary::available();
         Self::Transcript(overlay)
     }
 
@@ -96,9 +95,7 @@ impl Overlay {
 
     pub(crate) fn handle_event(&mut self, tui: &mut tui::Tui, event: TuiEvent) -> Result<()> {
         let mouse_capture = match self {
-            Overlay::Transcript(_) | Overlay::Analytics(_) | Overlay::PanelLayoutEditor(_) => {
-                tui::MouseCapture::Enabled
-            }
+            Overlay::Transcript(_) | Overlay::Analytics(_) => tui::MouseCapture::Enabled,
             Overlay::Static(_) => tui::MouseCapture::Disabled,
         };
         tui.set_mouse_capture(mouse_capture)?;
@@ -106,7 +103,6 @@ impl Overlay {
             Overlay::Transcript(o) => o.handle_event(tui, event).map(drop),
             Overlay::Static(o) => o.handle_event(tui, event),
             Overlay::Analytics(o) => o.handle_event(tui, event),
-            Overlay::PanelLayoutEditor(o) => o.handle_event(tui, event),
         };
         if result.is_err() || self.is_done() {
             let restore = tui.set_mouse_capture(tui::MouseCapture::Inherit);
@@ -120,14 +116,6 @@ impl Overlay {
             Overlay::Transcript(o) => o.is_done(),
             Overlay::Static(o) => o.is_done(),
             Overlay::Analytics(o) => o.is_done,
-            Overlay::PanelLayoutEditor(o) => o.is_done(),
-        }
-    }
-
-    pub(crate) fn take_panel_layout_result(&mut self) -> Option<String> {
-        match self {
-            Self::PanelLayoutEditor(editor) => editor.take_result(),
-            _ => None,
         }
     }
 }

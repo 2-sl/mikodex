@@ -1,9 +1,8 @@
 //! Split the persistent command-center rail from the active conversation.
 
 use super::App;
-use super::agents_overview::{AGENTS_OVERVIEW_VIEW_ID, DetailsDividerDrag};
+use super::agents_overview::AGENTS_OVERVIEW_VIEW_ID;
 use super::agents_overview_view::AgentsOverviewView;
-use super::panel_layout::{self, Separator};
 use super::panel_separators::{self, VerticalJunction};
 use crate::key_hint::KeyBindingListExt;
 use crate::legacy_core::config::edit::ConfigEdit;
@@ -52,13 +51,11 @@ pub(super) struct DockDividerDrag {
     screen: Rect,
 }
 
-#[derive(Clone)]
-pub(super) struct CustomPanelLayoutDrag {
-    separator: Separator,
-    press: u16,
+#[derive(Clone, Copy)]
+pub(super) struct DetailsDividerDrag {
+    press_y: u16,
+    initial_height: u16,
     screen: Rect,
-    base_expression: String,
-    preview_expression: String,
 }
 
 #[derive(Clone, Copy)]
@@ -68,11 +65,6 @@ pub(super) struct AgentsOverviewDockLayout {
     pub(super) conversation: Rect,
     pub(super) command_divider: Rect,
     pub(super) command_reference: Rect,
-    pub(super) main_panel: Rect,
-    pub(super) side_session: Rect,
-    pub(super) custom: bool,
-    separators: [Separator; 3],
-    separator_count: usize,
 }
 
 impl AgentsOverviewDockLayout {
@@ -82,21 +74,6 @@ impl AgentsOverviewDockLayout {
         app: &App,
         left_junction_rows: &[u16],
     ) {
-        if self.custom {
-            let style = if app.agents_overview.sidebar_focused
-                || app.agents_overview.command_reference_focused
-            {
-                Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD)
-            } else {
-                Style::default().dim()
-            };
-            panel_layout::draw_separators(
-                buf,
-                &self.separators[..self.separator_count],
-                style,
-            );
-            return;
-        }
         let left_style = if app.agents_overview.sidebar_focused
             || app
                 .agents_overview_dock_resize
@@ -138,53 +115,6 @@ impl AgentsOverviewDockLayout {
 pub(super) fn layout(app: &App, viewport: Rect) -> Option<AgentsOverviewDockLayout> {
     if viewport.width < 3 {
         return None;
-    }
-    let configured_expression = app
-        .local_settings
-        .tui
-        .sidebar
-        .layout
-        .as_deref()
-        .filter(|layout| !layout.trim().is_empty());
-    let expression = app
-        .custom_panel_layout_drag
-        .as_ref()
-        .map(|drag| drag.preview_expression.as_str())
-        .or(configured_expression);
-    if let Some(expression) = expression
-        && let Ok(resolved) = panel_layout::resolve(
-            expression,
-            viewport,
-            app.local_settings.tui.sidebar.agent_command_center,
-            app.local_settings.tui.sidebar.command_list,
-            super::side_pane::side_session_available(app),
-        )
-    {
-        let side_is_active = !resolved.side_session.is_empty()
-            && super::side_pane::side_session_is_active(app);
-        let conversation = if side_is_active {
-            resolved.side_session
-        } else {
-            resolved.main
-        };
-        let has_custom_panel = !resolved.agent_command_center.is_empty()
-            || !resolved.command_list.is_empty()
-            || !resolved.side_session.is_empty();
-        if !has_custom_panel {
-            return None;
-        }
-        return Some(AgentsOverviewDockLayout {
-            sidebar: resolved.agent_command_center,
-            divider: Rect::default(),
-            conversation,
-            command_divider: Rect::default(),
-            command_reference: resolved.command_list,
-            main_panel: resolved.main,
-            side_session: resolved.side_session,
-            custom: true,
-            separators: resolved.separators,
-            separator_count: resolved.separator_count,
-        });
     }
     let show_agent_command_center = app.local_settings.tui.sidebar.agent_command_center;
     let show_command_list = app.local_settings.tui.sidebar.command_list && viewport.width >= 120;
@@ -272,11 +202,6 @@ pub(super) fn layout(app: &App, viewport: Rect) -> Option<AgentsOverviewDockLayo
                 conversation,
                 command_divider,
                 command_reference,
-                main_panel: conversation,
-                side_session: Rect::default(),
-                custom: false,
-                separators: [Separator::default(); 3],
-                separator_count: 0,
             })
         }
         (true, false) => {
@@ -292,11 +217,6 @@ pub(super) fn layout(app: &App, viewport: Rect) -> Option<AgentsOverviewDockLayo
                 conversation,
                 command_divider: Rect::default(),
                 command_reference: Rect::default(),
-                main_panel: conversation,
-                side_session: Rect::default(),
-                custom: false,
-                separators: [Separator::default(); 3],
-                separator_count: 0,
             })
         }
         (false, true) => {
@@ -312,11 +232,6 @@ pub(super) fn layout(app: &App, viewport: Rect) -> Option<AgentsOverviewDockLayo
                 conversation,
                 command_divider,
                 command_reference,
-                main_panel: conversation,
-                side_session: Rect::default(),
-                custom: false,
-                separators: [Separator::default(); 3],
-                separator_count: 0,
             })
         }
         (false, false) => None,
@@ -508,7 +423,6 @@ impl App {
             || self.chat_widget.has_active_modal()
         {
             let dock_drag_cleared = self.agents_overview_dock_drag.take().is_some();
-            let custom_drag_cleared = self.custom_panel_layout_drag.take().is_some();
             let details_drag_cleared =
                 self.agents_overview.details_divider_drag.take().is_some();
             if details_drag_cleared
@@ -516,7 +430,7 @@ impl App {
             {
                 view.set_docked_details_resizing(false);
             }
-            if dock_drag_cleared || custom_drag_cleared || details_drag_cleared {
+            if dock_drag_cleared || details_drag_cleared {
                 tui.frame_requester().schedule_frame();
             }
             return Ok(false);
@@ -561,61 +475,6 @@ impl App {
                     if let Some(view) = self.agents_overview.sidebar_view.as_ref() {
                         view.set_docked_details_resizing(false);
                     }
-                    tui.frame_requester().schedule_frame();
-                    return Ok(false);
-                }
-            }
-        }
-        if let Some(mut drag) = self.custom_panel_layout_drag.clone() {
-            let viewport: Rect = tui.prepare_draw_size()?.into();
-            if viewport != drag.screen {
-                self.custom_panel_layout_drag = None;
-                tui.frame_requester().schedule_frame();
-                return Ok(false);
-            }
-            match mouse.kind {
-                MouseEventKind::Drag(MouseButton::Left) | MouseEventKind::Up(MouseButton::Left) => {
-                    let coordinate = match drag.separator.axis {
-                        panel_layout::Axis::Columns => mouse.column,
-                        panel_layout::Axis::Rows => mouse.row,
-                    };
-                    let delta = i32::from(coordinate) - i32::from(drag.press);
-                    match panel_layout::resize_resolved_divider(
-                        &drag.base_expression,
-                        viewport,
-                        self.local_settings.tui.sidebar.agent_command_center,
-                        self.local_settings.tui.sidebar.command_list,
-                        super::side_pane::side_session_available(self),
-                        drag.separator,
-                        delta,
-                    ) {
-                        Ok(Some(expression)) => drag.preview_expression = expression,
-                        Ok(None) => {}
-                        Err(error) => self.chat_widget.add_error_message(format!(
-                            "Could not resize custom panel layout: {error}"
-                        )),
-                    }
-                    if mouse.kind == MouseEventKind::Up(MouseButton::Left) {
-                        self.custom_panel_layout_drag = None;
-                        if drag.preview_expression != drag.base_expression
-                            && let Err(error) = self
-                                .persist_tui_preference(crate::app_event::TuiPreference::PanelLayout(
-                                    drag.preview_expression,
-                                ))
-                                .await
-                        {
-                            self.chat_widget.add_error_message(format!(
-                                "Could not save custom panel layout: {error}"
-                            ));
-                        }
-                    } else {
-                        self.custom_panel_layout_drag = Some(drag);
-                    }
-                    tui.frame_requester().schedule_frame();
-                    return Ok(true);
-                }
-                _ => {
-                    self.custom_panel_layout_drag = None;
                     tui.frame_requester().schedule_frame();
                     return Ok(false);
                 }
@@ -687,34 +546,6 @@ impl App {
                         screen: viewport,
                     });
                 view.set_docked_details_resizing(true);
-                self.agents_overview_dock_drag = None;
-                self.pane_resize = None;
-                self.divider_drag = None;
-                self.cancel_pending_key_chord();
-                tui.frame_requester().schedule_frame();
-                return Ok(true);
-            }
-            if dock.custom {
-                let Some(separator) = dock.separators[..dock.separator_count]
-                    .iter()
-                    .copied()
-                    .find(|separator| separator.area.contains(point))
-                else {
-                    return Ok(false);
-                };
-                let Some(expression) = self.local_settings.tui.sidebar.layout.clone() else {
-                    return Ok(false);
-                };
-                self.custom_panel_layout_drag = Some(CustomPanelLayoutDrag {
-                    separator,
-                    press: match separator.axis {
-                        panel_layout::Axis::Columns => mouse.column,
-                        panel_layout::Axis::Rows => mouse.row,
-                    },
-                    screen: viewport,
-                    base_expression: expression.clone(),
-                    preview_expression: expression,
-                });
                 self.agents_overview_dock_drag = None;
                 self.pane_resize = None;
                 self.divider_drag = None;

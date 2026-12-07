@@ -394,6 +394,21 @@ class InstallShTest(unittest.TestCase):
             (0, matches, "", 0),
             (1, "", "", 0),
             (1, matches, "", 0),
+            (1, matches, unrelated, 0),
+            (
+                1,
+                matches,
+                warning.format(mount="/Volumes/unrelated", device=f"00{device:X}"),
+                1,
+            ),
+            (
+                1,
+                matches,
+                warning.format(mount=tempfile.gettempdir(), device=f"{device + 1:x}"),
+                1,
+            ),
+            (1, matches, unrelated.rsplit("\n", 2)[0] + "\n", 1),
+            (1, matches, unrelated + "inspection failed\n", 1),
             (0, matches, "inspection failed\n", 1),
             (1, matches, "inspection failed\n", 1),
             (2, "", "", 1),
@@ -404,7 +419,7 @@ class InstallShTest(unittest.TestCase):
                     script = (
                         "set -eu\n"
                         "os=macos\n"
-                        "releases=/releases\n"
+                        f"releases={shlex.quote(temp_dir)}\n"
                         f"tmp_dir={shlex.quote(temp_dir)}\n"
                         # Avoid depending on other processes on the test host.
                         'ps() { printf "%s codex\\n" "$(id -u)"; }\n'

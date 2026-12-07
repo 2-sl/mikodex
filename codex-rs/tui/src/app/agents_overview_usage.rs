@@ -3,7 +3,6 @@
 //! pending billing results and disabled capability state.
 
 use super::App;
-use super::agents_overview::AGENTS_OVERVIEW_VIEW_ID;
 use super::background_requests::THREAD_USAGE_FETCH_TIMEOUT;
 use super::background_requests::fetch_thread_usage;
 use crate::app_event::AppEvent;

@@ -15,6 +15,7 @@ mod loading;
 #[path = "agents_overview_selection.rs"]
 mod selection;
 
+use super::agents_overview_discovery::AgentsOverviewDiscovery;
 use super::agents_overview_discovery::is_overview_root;
 use super::agents_overview_discovery::is_visible_in_agents_overview;
 use super::agents_overview_view::AgentsOverviewGroup;
@@ -30,84 +31,14 @@ use crate::chatwidget::ReadOnlyThread;
 use crate::bottom_pane::SelectionItem;
 use crate::bottom_pane::SelectionViewParams;
 use crate::chatwidget::ThreadInputStateRestoreMode;
+use crate::local_settings::LocalSettings;
 use crate::session_start::is_archived_session_error;
 use crate::startup_draft::StartupDraftPump;
-use crate::task_lineage::TaskCreationOrigin;
 use codex_app_server_protocol::SessionSource;
 use codex_app_server_protocol::Thread;
 use codex_app_server_protocol::ThreadHistoryMode;
 use codex_protocol::protocol::SubAgentSource;
 use std::collections::VecDeque;
-
-struct FlattenedTaskRow<'a> {
-    thread: &'a Thread,
-    prefix: String,
-    ancestors: Vec<ThreadId>,
-    has_children: bool,
-}
-
-fn has_task_lineage_cycle(
-    child_thread_id: &str,
-    parent_thread_id: &str,
-    lineage: &std::collections::BTreeMap<String, crate::task_lineage::TaskLineageMetadata>,
-) -> bool {
-    let mut visited = HashSet::new();
-    let mut cursor = parent_thread_id.to_string();
-    loop {
-        if cursor == child_thread_id || !visited.insert(cursor.clone()) {
-            return true;
-        }
-        let Some(metadata) = lineage.get(&cursor) else {
-            return false;
-        };
-        cursor.clone_from(&metadata.parent_thread_id);
-    }
-}
-
-fn flatten_task_tree<'a>(
-    thread: &'a Thread,
-    children: &HashMap<String, Vec<&'a Thread>>,
-    prefix: String,
-    child_indent: String,
-    ancestors: &mut Vec<ThreadId>,
-    visited: &mut HashSet<String>,
-    output: &mut Vec<FlattenedTaskRow<'a>>,
-) {
-    if !visited.insert(thread.id.clone()) {
-        return;
-    }
-    let descendants = children
-        .get(&thread.id)
-        .map(Vec::as_slice)
-        .unwrap_or_default();
-    let thread_id = ThreadId::from_string(&thread.id).ok();
-    output.push(FlattenedTaskRow {
-        thread,
-        prefix,
-        ancestors: ancestors.clone(),
-        has_children: !descendants.is_empty(),
-    });
-    let added_ancestor = thread_id
-        .map(|thread_id| ancestors.push(thread_id))
-        .is_some();
-    for (index, child) in descendants.iter().enumerate() {
-        let is_last = index + 1 == descendants.len();
-        let branch = if is_last { "└─ " } else { "├─ " };
-        let next_indent = if is_last { "   " } else { "│  " };
-        flatten_task_tree(
-            child,
-            children,
-            format!("{child_indent}{branch}"),
-            format!("{child_indent}{next_indent}"),
-            ancestors,
-            visited,
-            output,
-        );
-    }
-    if added_ancestor {
-        ancestors.pop();
-    }
-}
 
 pub(crate) const AGENTS_OVERVIEW_VIEW_ID: &str = "agents-overview";
 
@@ -120,6 +51,7 @@ pub(super) struct DetailsDividerDrag {
 
 #[derive(Default)]
 pub(super) struct AgentsOverviewState {
+    pub(super) workspace: super::conversation_workspace::Workspace,
     /// Missing metadata records a local resume until the next metadata refresh.
     pub(super) threads: HashMap<ThreadId, Option<Thread>>,
     /// Identifies the query that populated the cached search results.
@@ -139,10 +71,12 @@ pub(super) struct AgentsOverviewState {
     pub(super) usage_disabled: bool,
     pub(super) activity: HashMap<ThreadId, super::agents_overview_details::AgentsOverviewActivity>,
     pub(super) initialized: HashSet<BackendId>,
-    pub(super) discovery:
-        HashMap<BackendId, super::agents_overview_discovery::AgentsOverviewDiscovery>,
+    pub(super) discovery: HashMap<BackendId, AgentsOverviewDiscovery>,
     pub(super) show_more_backends: HashSet<BackendId>,
     pub(super) refresh_show_more: bool,
+    pub(super) refresh_recent_backends: HashSet<BackendId>,
+    pub(super) cloud_inventory_dirty: HashSet<BackendId>,
+    pub(super) active_refresh_recent: bool,
     pub(super) refresh_failed_backends: HashSet<BackendId>,
     /// Vacancies left by lifecycle removals, tracked by the backend that owned the row.
     pub(super) refill_by_backend: HashMap<BackendId, usize>,
@@ -161,6 +95,7 @@ pub(super) struct AgentsOverviewState {
     pub(super) visible_thread_ids: Vec<ThreadId>,
     /// The persistent left-rail view, separate from the chat widget's full-screen view stack.
     pub(super) sidebar_view: Option<AgentsOverviewView>,
+    pub(super) details_divider_drag: Option<super::agents_overview_dock::DetailsDividerDrag>,
     /// Keyboard focus belongs to the command-center rail while its list is being operated.
     pub(super) sidebar_focused: bool,
     /// Keyboard focus belongs to the slash-command reference rail.
@@ -183,7 +118,6 @@ pub(super) struct AgentsOverviewState {
     pub(super) input_states: HashMap<ThreadId, ThreadInputState>,
     pub(super) new_session_draft: Option<Box<StartupDraftPump>>,
     pub(super) dispatched_requests: HashMap<ThreadId, Vec<BufferedServerRequest>>,
-    pub(super) task_lineage: crate::task_lineage::TaskLineageStore,
 }
 
 impl AgentsOverviewState {
@@ -211,16 +145,10 @@ impl AgentsOverviewState {
             .unwrap_or_default()
     }
 
-    pub(super) fn has_more_for(
-        &self,
-        registry: &super::backend_registry::BackendRegistry,
-        owner: BackendId,
-    ) -> bool {
-        registry.request_handle(owner).is_some()
-            && self
-                .discovery
-                .get(&owner)
-                .is_some_and(super::agents_overview_discovery::AgentsOverviewDiscovery::has_more)
+    pub(super) fn has_more(&self, registry: &super::backend_registry::BackendRegistry) -> bool {
+        self.discovery.iter().any(|(owner, discovery)| {
+            registry.request_handle(*owner).is_some() && discovery.has_more()
+        })
     }
 }
 
@@ -327,16 +255,14 @@ impl App {
     }
 
     pub(super) fn open_agents_overview(&mut self, app_server: &AppServerSession) {
-        self.cancel_pending_key_chord();
+        if !self.agents_overview.sidebar_focused {
+            self.cancel_pending_key_chord();
+        }
+        self.agents_overview.sidebar_focused = true;
         self.agents_overview.command_reference_focused = false;
-        if self.local_settings.tui.sidebar.agent_command_center {
-            self.agents_overview.sidebar_focused = true;
-            self.ensure_agents_overview_sidebar_view();
-            if let Some(view) = self.agents_overview.sidebar_view.as_mut() {
-                view.set_docked_focus(true);
-            }
-        } else {
-            self.open_agents_overview_full_screen();
+        self.ensure_agents_overview_sidebar_view();
+        if let Some(view) = self.agents_overview.sidebar_view.as_mut() {
+            view.set_docked_focus(true);
         }
         if self.reconnect.offline {
             let mut state = self
@@ -344,47 +270,32 @@ impl App {
                 .view_state
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            state.loading = false;
-            state.connection_notice = Some(if self.reconnect.failed {
-                "Reconnect failed — agent list is stale; relaunch to retry"
-            } else {
-                "Reconnecting — agent list is stale"
-            });
+            state.finish_loading();
+            state.connection_notice = Some(self.offline_overview_notice());
+        }
+        let connected: Vec<_> = self
+            .backend_registry
+            .connected_backends()
+            .filter(|owner| *owner != app_server.backend_id())
+            .collect();
+        self.agents_overview
+            .refresh_recent_backends
+            .extend(connected.iter().copied());
+        if let Some(owner) = self.backend_registry.connected_cloud_owner() {
+            if self.agents_overview.cloud_refresh_pending(owner) {
+                self.cancel_agents_overview_refresh(owner);
+            }
+            if let Some(discovery) = self.agents_overview.discovery.get_mut(&owner) {
+                discovery.restart_cloud_refresh();
+            }
+            self.agents_overview.cloud_inventory_dirty.remove(&owner);
+            self.agents_overview.refresh_recent_backends.insert(owner);
         }
         self.refresh_agents_overview_threads(app_server);
-    }
-
-    fn open_agents_overview_full_screen(&mut self) {
-        self.agents_overview.sidebar_focused = false;
-        self.agents_overview.command_reference_focused = false;
-        if let Some(view) = self.agents_overview.sidebar_view.as_mut() {
-            view.set_docked_focus(false);
-        }
-        if self
-            .chat_widget
-            .selected_index_for_present_view(AGENTS_OVERVIEW_VIEW_ID)
-            .is_none()
-        {
-            let threads: Vec<Thread> = self
-                .agents_overview
-                .threads
-                .values()
-                .flatten()
-                .cloned()
-                .collect();
-            let selected_thread_id = self
-                .current_displayed_thread_id()
-                .or_else(|| {
-                    self.agents_overview
-                        .sidebar_view
-                        .as_ref()
-                        .and_then(AgentsOverviewView::selected_thread_id)
-                })
-                .or(self.primary_thread_id);
-            let mut view = self.agents_overview_view(threads, selected_thread_id);
-            self.agents_overview.visible_thread_ids = view.thread_ids();
-            view.set_docked_focus(false);
-            self.chat_widget.show_bottom_pane_view(Box::new(view));
+        for owner in connected {
+            if let Some(handle) = self.backend_registry.request_handle(owner) {
+                self.start_agents_overview_refresh_for_backend(owner, handle);
+            }
         }
     }
 
@@ -406,7 +317,7 @@ impl App {
 
     pub(super) fn apply_agents_overview_thread_refresh(
         &mut self,
-        app_server: &AppServerSession,
+        _app_server: &AppServerSession,
         request_id: Uuid,
         result: Result<AgentsOverviewThreadRefresh, String>,
     ) {
@@ -423,6 +334,7 @@ impl App {
         let refill_succeeded = result
             .as_ref()
             .is_ok_and(|refresh| refresh.recent_seed_complete);
+        self.agents_overview.active_refresh_recent = false;
         if !refill_succeeded {
             self.agents_overview
                 .refresh_failed_backends
@@ -441,11 +353,8 @@ impl App {
                 .view_state
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            state.loading = false;
-            state.refresh_failed = self
-                .agents_overview
-                .refresh_failed_backends
-                .contains(&app_server.backend_id());
+            state.finish_loading();
+            state.refresh_failed = !self.agents_overview.refresh_failed_backends.is_empty();
         }
         match result {
             Ok(mut refresh) => {
@@ -469,7 +378,18 @@ impl App {
                 if refresh.recent_seed_complete {
                     self.agents_overview.initialized.insert(refresh_backend_id);
                 }
-                if let Some(discovery) = refresh.discovery {
+                if let Some(mut discovery) = refresh.discovery {
+                    // Fresh Cloud list rows can recover from a missed unarchive.
+                    let overview = &mut self.agents_overview;
+                    for id in discovery.fresh_cloud_page_ids.drain(..) {
+                        if refill_succeeded
+                            && self.backend_registry.owner(id) == Some(refresh_backend_id)
+                            && !overview.pending_archives.contains_key(&id)
+                            && !overview.refresh_notifications.contains_key(&id)
+                        {
+                            overview.removed_threads.remove(&id);
+                        }
+                    }
                     if !discovery.has_more() {
                         self.agents_overview
                             .refill_by_backend
@@ -481,14 +401,6 @@ impl App {
                     self.agents_overview
                         .discovery
                         .insert(refresh_backend_id, discovery);
-                    let has_more = self
-                        .agents_overview
-                        .has_more_for(&self.backend_registry, app_server.backend_id());
-                    self.agents_overview
-                        .view_state
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner)
-                        .has_more = has_more;
                 }
                 for (thread_id, thread) in refresh.threads {
                     if self.agents_overview.removed_threads.contains(&thread_id) {
@@ -543,6 +455,11 @@ impl App {
                 }
             }
             Err(error) => {
+                // Keep a failed initial seed available for Show more to retry from the start.
+                self.agents_overview
+                    .discovery
+                    .entry(refresh_backend_id)
+                    .or_default();
                 tracing::warn!(%error, "failed to refresh agents overview");
             }
         }
@@ -574,10 +491,14 @@ impl App {
             }
         }
         let overview = &mut self.agents_overview;
+        overview
+            .view_state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .has_more = overview.has_more(&self.backend_registry);
         if refill_succeeded {
             for (&owner, discovery) in &overview.discovery {
-                if owner == app_server.backend_id()
-                    && discovery.has_more()
+                if discovery.has_more()
                     && (overview.refill_count(owner) > 0
                         || overview.show_more_backends.contains(&owner))
                     && !overview.pending_refresh_backends.contains(&owner)
@@ -591,21 +512,20 @@ impl App {
     }
 
     pub(super) fn drain_agents_overview_refresh_queue(&mut self) {
-        if self.agents_overview.active_refresh.is_some() || self.reconnect.offline {
+        if self.agents_overview.active_refresh.is_some() {
             return;
         }
-        let visible = self
-            .chat_widget
-            .selected_index_for_present_view(AGENTS_OVERVIEW_VIEW_ID)
-            .is_some();
+        let visible = self.overview_selected_index().is_some();
         if let Some((backend_id, handle)) = self
             .agents_overview
             .pending_refresh_backends
             .iter()
             .copied()
             .filter(|&backend_id| {
-                self.app_server_backend_id
-                    .is_none_or(|owner| owner == backend_id)
+                (!self.reconnect.offline
+                    || self
+                        .app_server_backend_id
+                        .is_some_and(|owner| owner != backend_id))
                     && (visible || !self.agents_overview.initialized.contains(&backend_id))
             })
             .find_map(|backend_id| {
@@ -622,6 +542,7 @@ impl App {
         let overview = &mut self.agents_overview;
         overview.initialized.remove(&backend_id);
         overview.discovery.remove(&backend_id);
+        overview.cloud_inventory_dirty.remove(&backend_id);
         overview
             .removed_threads
             .retain(|thread_id| self.backend_registry.owner(*thread_id) != Some(backend_id));
@@ -629,9 +550,7 @@ impl App {
             .view_state
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .has_more = self
-            .app_server_backend_id
-            .is_some_and(|owner| overview.has_more_for(&self.backend_registry, owner));
+            .has_more = overview.has_more(&self.backend_registry);
     }
 
     pub(super) fn cancel_agents_overview_refresh(
@@ -653,6 +572,9 @@ impl App {
             if std::mem::take(&mut overview.refresh_show_more) {
                 overview.show_more_backends.insert(backend_id);
             }
+            if std::mem::take(&mut overview.active_refresh_recent) {
+                overview.refresh_recent_backends.insert(backend_id);
+            }
             let removed_threads = &overview.removed_threads;
             overview.refresh_thread_ids.extend(
                 overview
@@ -664,12 +586,14 @@ impl App {
                 .view_state
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .loading = false;
+                .finish_loading();
         }
         overview
             .pending_refresh_backends
             .retain(|id| *id != backend_id);
         if self.backend_registry.request_handle(backend_id).is_none() {
+            overview.refresh_recent_backends.remove(&backend_id);
+            overview.cloud_inventory_dirty.remove(&backend_id);
             overview.refresh_failed_backends.remove(&backend_id);
         }
         self.drain_agents_overview_refresh_queue();
@@ -679,15 +603,8 @@ impl App {
                 .view_state
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            state.has_more = self.app_server_backend_id.is_some_and(|owner| {
-                self.agents_overview
-                    .has_more_for(&self.backend_registry, owner)
-            });
-            state.refresh_failed = self.app_server_backend_id.is_some_and(|owner| {
-                self.agents_overview
-                    .refresh_failed_backends
-                    .contains(&owner)
-            });
+            state.has_more = self.agents_overview.has_more(&self.backend_registry);
+            state.refresh_failed = !self.agents_overview.refresh_failed_backends.is_empty();
         }
         self.repaint_agents_overview();
         canceled
@@ -729,7 +646,7 @@ impl App {
             .flatten()
             .cloned()
             .collect();
-        let view = self.agents_overview_view(threads.clone(), selected_thread_id);
+        let view = self.agents_overview_view(threads, selected_thread_id);
         let matches = &mut self.agents_overview.search_matches;
         if !matches.is_empty() {
             let visible: HashSet<_> = view
@@ -838,42 +755,6 @@ impl App {
             }
         }
 
-        let lineage = self.agents_overview.task_lineage.entries();
-        let visible_thread_ids = threads
-            .iter()
-            .map(|thread| thread.id.as_str())
-            .collect::<HashSet<_>>();
-        let mut task_children: HashMap<String, Vec<&Thread>> = HashMap::new();
-        let mut orphan_task_roots = HashSet::new();
-        for thread in &threads {
-            if let Some(metadata) = lineage.get(&thread.id) {
-                let parent_is_visible =
-                    visible_thread_ids.contains(metadata.parent_thread_id.as_str());
-                let cyclic =
-                    has_task_lineage_cycle(&thread.id, &metadata.parent_thread_id, &lineage);
-                if parent_is_visible && !cyclic && metadata.parent_thread_id != thread.id {
-                    task_children
-                        .entry(metadata.parent_thread_id.clone())
-                        .or_default()
-                        .push(thread);
-                } else if !parent_is_visible || cyclic || metadata.parent_thread_id == thread.id {
-                    orphan_task_roots.insert(thread.id.as_str());
-                }
-            }
-        }
-        for descendants in task_children.values_mut() {
-            descendants.sort_by(|left, right| {
-                right
-                    .updated_at
-                    .cmp(&left.updated_at)
-                    .then_with(|| left.id.cmp(&right.id))
-            });
-        }
-        let task_child_ids = task_children
-            .values()
-            .flat_map(|descendants| descendants.iter().map(|thread| thread.id.as_str()))
-            .collect::<HashSet<_>>();
-
         let voice_owner = self.voice_owner_thread_id().map(|id| id.to_string());
         let voice_session = threads
             .iter()
@@ -881,11 +762,7 @@ impl App {
             .map(|thread| &thread.session_id);
         let mut roots = threads
             .iter()
-            .filter(|thread| {
-                (thread.parent_thread_id.is_none()
-                    || orphan_task_roots.contains(thread.id.as_str()))
-                    && !task_child_ids.contains(thread.id.as_str())
-            })
+            .filter(|thread| thread.parent_thread_id.is_none())
             .map(|root| (root, agents_overview_group(root, &children)))
             .collect::<Vec<_>>();
         roots.sort_by(|(left, left_group), (right, right_group)| {
@@ -895,63 +772,35 @@ impl App {
                 .then_with(|| left.id.cmp(&right.id))
         });
         let mut rows = Vec::new();
-        for (root, root_group) in roots {
-            let Ok(root_thread_id) = ThreadId::from_string(&root.id) else {
+        for (root, group) in roots {
+            let Ok(thread_id) = ThreadId::from_string(&root.id) else {
                 continue;
             };
-            if self.agents_overview.hidden_threads.contains(&root_thread_id) {
+            if self.agents_overview.hidden_threads.contains(&thread_id) {
                 continue;
             }
-            let mut flattened = Vec::new();
-            flatten_task_tree(
-                root,
-                &task_children,
-                String::new(),
-                String::new(),
-                &mut Vec::new(),
-                &mut HashSet::new(),
-                &mut flattened,
-            );
-            for flattened_row in flattened {
-                let thread = flattened_row.thread;
-                let Ok(thread_id) = ThreadId::from_string(&thread.id) else {
-                    continue;
-                };
-                if self.agents_overview.hidden_threads.contains(&thread_id) {
-                    continue;
-                }
-                let backend_id = self
-                    .backend_registry
-                    .owner(thread_id)
-                    .or(self.app_server_backend_id);
-                let created_by = lineage
-                    .get(&thread.id)
-                    .map_or(TaskCreationOrigin::Unknown, |metadata| metadata.created_by);
-                rows.push(AgentsOverviewRow {
-                    backend_id,
-                    label_style: backend_id
-                        .map(|owner| self.backend_registry.thread_label_style(owner))
-                        .unwrap_or_default(),
-                    search_id: self
-                        .agents_overview
-                        .search_matches
-                        .contains_key(&thread_id)
-                        .then_some(self.agents_overview.search_id),
-                    unread: self.agents_overview.unread.contains(&thread_id),
-                    details: self.agents_overview_details(thread, &children),
-                    thread: thread.clone(),
-                    thread_id,
-                    group: agents_overview_group(thread, &children),
-                    tree_root_group: root_group,
-                    tree_root_thread_id: root_thread_id,
-                    tree_prefix: flattened_row.prefix,
-                    tree_ancestors: flattened_row.ancestors,
-                    has_task_children: flattened_row.has_children,
-                    created_by,
-                    is_current: self.primary_thread_id == Some(thread_id),
-                    has_voice: voice_session == Some(&thread.session_id),
-                });
-            }
+            let backend_id = self
+                .backend_registry
+                .owner(thread_id)
+                .or(self.app_server_backend_id);
+            rows.push(AgentsOverviewRow {
+                backend_id,
+                label_style: backend_id
+                    .map(|owner| self.backend_registry.thread_label_style(owner))
+                    .unwrap_or_default(),
+                search_id: self
+                    .agents_overview
+                    .search_matches
+                    .contains_key(&thread_id)
+                    .then_some(self.agents_overview.search_id),
+                unread: self.agents_overview.unread.contains(&thread_id),
+                details: self.agents_overview_details(root, &children),
+                thread: root.clone(),
+                thread_id,
+                group,
+                is_current: self.primary_thread_id == Some(thread_id),
+                has_voice: voice_session == Some(&root.session_id),
+            });
         }
 
         let mut view = AgentsOverviewView::new(
@@ -1016,20 +865,32 @@ impl App {
                 ));
                 return Ok(AppRunControl::Continue);
             };
+            let target = SessionTarget {
+                backend_id: owner,
+                path: thread.path.clone(),
+                thread_id,
+                cwd: Some(thread.cwd.to_path_buf()),
+                history_mode: Some(thread.history_mode),
+            };
+            self.paint_docked_task_opening(tui, thread_id)?;
             self.app_event_tx
-                .send(AppEvent::ResumeBackendSession(SessionTarget {
-                    backend_id: owner,
-                    path: thread.path.clone(),
-                    thread_id,
-                    cwd: Some(thread.cwd.to_path_buf()),
-                    history_mode: Some(thread.history_mode),
-                }));
+                .send(AppEvent::ResumeBackendSession(target));
             return Ok(AppRunControl::Continue);
         }
-        Box::pin(self.attach_agents_overview_thread(
+        let result = crate::boxed_future!(self.attach_agents_overview_thread(
             tui, app_server, thread_id, /*started*/ None, /*startup_draft*/ None,
         ))
-        .await
+        .await;
+        self.finish_docked_task_opening(tui, thread_id);
+        result
+    }
+
+    fn redraw_during_task_attach(&mut self, tui: &mut tui::Tui) -> Result<()> {
+        if self.agents_overview.workspace.is_open() {
+            self.refresh_owned_transcript(tui)
+        } else {
+            loading::draw(tui).map_err(Into::into)
+        }
     }
 
     async fn attach_agents_overview_thread(
@@ -1037,7 +898,7 @@ impl App {
         tui: &mut tui::Tui,
         app_server: &mut AppServerSession,
         root_thread_id: ThreadId,
-        started: Option<(Config, crate::app_server_session::AppServerStartedThread)>,
+        started: Option<((Config, LocalSettings), AppServerStartedThread)>,
         mut startup_draft: Option<&mut StartupDraftPump>,
     ) -> color_eyre::Result<AppRunControl> {
         if self.windows_sandbox_blocks_thread_switch() {
@@ -1049,7 +910,9 @@ impl App {
         {
             self.cancel_cloud_inventory_refresh(app_server).await;
             // Keep the displayed read-only snapshot frozen; R explicitly retries attachment.
-            if let Ok(mut state) = self.agents_overview.view_state.lock() {
+            if !self.agents_overview.workspace.is_open()
+                && let Ok(mut state) = self.agents_overview.view_state.lock()
+            {
                 state.completion = Some(crate::bottom_pane::ViewCompletion::Accepted);
             }
             self.chat_widget.pre_draw_tick();
@@ -1058,9 +921,14 @@ impl App {
         if self.reject_pending_permission_root_switch() {
             return Ok(AppRunControl::Continue);
         }
-        if startup_draft.is_none() {
+        let docked_resume =
+            !is_new_session && self.agents_overview.workspace.is_open() && tui.is_owned_screen();
+        if docked_resume {
+            self.paint_docked_task_opening(tui, root_thread_id)?;
+        } else if startup_draft.is_none() && !self.agents_overview.workspace.is_open() {
             loading::draw(tui)?;
         }
+        let mut backfill_after_replay = false;
         let mut restored_blank_session = false;
         let mut resumed_mode = None;
         let mut provider_resume_checked = false;
@@ -1123,13 +991,14 @@ impl App {
                     .insert(active_thread_id, input_state);
             }
 
-            let target_thread = match StartupDraftPump::run_with_optional_draft(
-                startup_draft.as_deref_mut(),
-                tui,
-                app_server.thread_read(root_thread_id, /*include_turns*/ false),
-            )
-            .await
-            {
+            let thread_read = app_server.thread_read(root_thread_id, /*include_turns*/ false);
+            let read_result = match startup_draft.as_deref_mut() {
+                Some(draft) => {
+                    StartupDraftPump::run_with_optional_draft(Some(draft), tui, thread_read).await
+                }
+                None => self.wait_for_opening_task(tui, thread_read).await,
+            };
+            let target_thread = match read_result {
                 Ok(thread) => thread,
                 Err(error) => {
                     self.add_agents_overview_error(format!(
@@ -1142,9 +1011,10 @@ impl App {
                 target_thread.status,
                 codex_app_server_protocol::ThreadStatus::NotLoaded
             );
+            let (prepared, started) = started.unzip();
             let preserve_explicit_permissions = unloaded || started.is_some();
-            let (mut resume_config, mut local_settings) = if let Some((config, _)) = &started {
-                (config.clone(), self.local_settings.reloaded(config))
+            let (mut resume_config, mut local_settings) = if let Some(settings) = prepared {
+                settings
             } else if unloaded {
                 let target_session = SessionTarget {
                     backend_id: app_server.backend_id(),
@@ -1171,10 +1041,8 @@ impl App {
                 } else {
                     target_thread.cwd.to_path_buf()
                 };
-                let current_cwd = self.config.cwd.to_path_buf();
                 match self
                     .rebuild_config_for_resume_or_fallback(
-                        &current_cwd,
                         config_cwd,
                         (&self.config, &self.local_settings),
                         &self.app_server_target,
@@ -1210,9 +1078,9 @@ impl App {
                     Err(control) => return Ok(control),
                 }
             }
-            // Folder selection and trust prompts can replace or clear the loading frame.
+            // Folder selection and trust prompts can replace or clear the current frame.
             if startup_draft.is_none() {
-                loading::draw(tui)?;
+                self.redraw_during_task_attach(tui)?;
             }
             let baseline_approval = resume_config.permissions.approval_policy.value();
             let baseline_reviewer = resume_config.approvals_reviewer;
@@ -1245,7 +1113,7 @@ impl App {
                         );
                         return Ok(AppRunControl::Continue);
                     }
-                    self.resume_model_settings()
+                    self.resume_model_settings(&resume_config)
                 }
                 codex_app_server_protocol::ThreadStatus::Idle
                 | codex_app_server_protocol::ThreadStatus::Active { .. }
@@ -1262,25 +1130,26 @@ impl App {
             } else {
                 ThreadAttachPresentation::SessionLineage
             };
-            let (resumed, read_only) = if let Some((_, started)) = started {
+            let (resumed, read_only) = if let Some(started) = started {
                 (started, None)
             } else if let Some(blank) = self
-                .live_blank_session(app_server, root_thread_id, &target_thread)
+                .live_blank_session(tui, app_server, root_thread_id, &target_thread)
                 .await
             {
                 restored_blank_session = true;
                 (blank, None)
             } else {
-                match app_server
-                    .resume_thread_with_permission_overrides(
+                // The progress loop holds the request while attaching the destination.
+                // Box the large resume future to keep the attach stack bounded.
+                let resume =
+                    crate::boxed_future!(app_server.resume_thread_with_permission_overrides(
                         &local_settings,
                         resume_config.clone(),
                         root_thread_id,
                         resume_model_settings,
                         self.resume_permission_overrides(&resume_config),
-                    )
-                    .await
-                {
+                    ));
+                match self.wait_for_opening_task(tui, resume).await {
                     Ok(resumed) => {
                         provider_resume_checked = true;
                         resumed_mode = Some(resumed.session.collaboration_mode.is_some());
@@ -1299,14 +1168,12 @@ impl App {
                         } else {
                             ReadOnlyThread::ExternalWriter
                         };
-                        match app_server
-                            .read_thread_for_viewing(
-                                &resume_config,
-                                &local_settings,
-                                root_thread_id,
-                            )
-                            .await
-                        {
+                        let history = crate::boxed_future!(app_server.read_thread_for_viewing(
+                            &resume_config,
+                            &local_settings,
+                            root_thread_id,
+                        ));
+                        match self.wait_for_opening_task(tui, history).await {
                             Ok((thread, notice)) => {
                                 history_notice = notice;
                                 (thread, Some(reason))
@@ -1396,13 +1263,13 @@ impl App {
             );
             self.file_search
                 .update_search_dir(self.config.cwd.to_path_buf());
-            if let Err(error) = self
-                .replace_chat_widget_with_app_server_thread(
+            if let Err(error) =
+                crate::boxed_future!(self.replace_chat_widget_with_app_server_thread(
                     tui,
                     resumed,
                     presentation,
                     /*initial_user_message*/ None,
-                )
+                ))
                 .await
             {
                 self.add_agents_overview_error(format!("Failed to attach to task: {error}"));
@@ -1410,10 +1277,6 @@ impl App {
             }
             if !is_new_session && !restored_blank_session {
                 self.agents_overview.blank_sessions.remove(&root_thread_id);
-            }
-            // Replacing the widget clears the terminal before the remaining server requests.
-            if startup_draft.is_none() {
-                loading::draw(tui)?;
             }
             if let Some(error) = provider_error {
                 self.chat_widget
@@ -1432,6 +1295,10 @@ impl App {
             if let Some(notice) = history_notice {
                 self.chat_widget
                     .add_info_message(notice.to_string(), /*hint*/ None);
+            }
+            // The dock keeps the outgoing frame until replay has populated the destination.
+            if startup_draft.is_none() && !docked_resume {
+                self.redraw_during_task_attach(tui)?;
             }
             let mut destination_config = self.chat_widget.config_ref().clone();
             if self.app_server_target.uses_remote_workspace() {
@@ -1471,13 +1338,16 @@ impl App {
             }
             // A new session has no descendants. Scanning every loaded thread here
             // adds a serial round trip per agent before the composer can render.
-            if !is_new_session
-                && !self
+            if !is_new_session {
+                if docked_resume {
+                    backfill_after_replay = true;
+                } else if !self
                     .backfill_loaded_subagent_threads(app_server)
                     .await
                     .completed
-            {
-                self.backfill_loaded_subagent_threads(app_server).await;
+                {
+                    self.backfill_loaded_subagent_threads(app_server).await;
+                }
             }
             for thread_id in previous_thread_ids {
                 if previous_running_thread_ids.is_empty()
@@ -1501,8 +1371,7 @@ impl App {
         if self.current_displayed_thread_id() != Some(root_thread_id)
             || (self.thread_unavailable(root_thread_id) && !self.chat_widget.is_read_only_view())
         {
-            self.select_agent_thread(tui, app_server, root_thread_id)
-                .await?;
+            crate::boxed_future!(self.select_agent_thread(tui, app_server, root_thread_id)).await?;
         }
         if self.current_displayed_thread_id() == Some(root_thread_id) {
             self.remember_attached_host_project(app_server);
@@ -1535,6 +1404,12 @@ impl App {
                 .await;
         }
 
+        if backfill_after_replay {
+            self.app_event_tx.send(AppEvent::BackfillResumedSubagents {
+                thread_id: root_thread_id,
+                backend_id: app_server.backend_id(),
+            });
+        }
         Ok(AppRunControl::Continue)
     }
 
@@ -1586,7 +1461,12 @@ impl App {
         app_server: &mut AppServerSession,
         cwd: Option<PathBuf>,
         mut startup_draft: Option<&mut StartupDraftPump>,
-    ) -> Option<(Config, Option<PathBuf>)> {
+    ) -> Option<(
+        Config,
+        LocalSettings,
+        Option<PathBuf>,
+        crate::app_server_session::StartupLaunchChoices,
+    )> {
         if self
             .chat_widget
             .thread_id()
@@ -1619,7 +1499,7 @@ impl App {
             }
         };
         let trust_cwd = config.cwd.to_path_buf();
-        if self
+        let refreshed = self
             .confirm_directory_trust(
                 tui,
                 app_server,
@@ -1629,10 +1509,7 @@ impl App {
                 startup_draft.as_deref_mut(),
             )
             .await
-            .is_err()
-        {
-            return None;
-        }
+            .ok()?;
         if let Some(profile) = self.runtime_permission_profile_override.as_ref()
             && profile.turn_override == RuntimePermissionProfileTurnOverride::LegacySandbox
             && profile
@@ -1666,14 +1543,22 @@ impl App {
                 .unwrap_or(Path::new(".")),
         }
         .to_path_buf();
+        let local_settings = match refreshed {
+            Some(settings) => settings,
+            None => match self.local_settings.reloaded(&config.config_layer_stack) {
+                Ok(settings) => settings,
+                Err(error) => {
+                    self.add_agents_overview_error(format!(
+                        "Failed to load project settings: {error}"
+                    ));
+                    return None;
+                }
+            },
+        };
         if let Some(draft) = startup_draft.as_deref_mut() {
-            draft.apply_settings(
-                &crate::local_settings::LocalSettings::from(&config),
-                config.cwd.as_path(),
-            );
+            draft.apply_settings(&local_settings, config.cwd.as_path());
         }
-        let mut server_model_cleared = false;
-        match StartupDraftPump::run_with_optional_draft(
+        let defaults = match StartupDraftPump::run_with_optional_draft(
             startup_draft,
             tui,
             crate::config_update::read_effective_config_if_supported(
@@ -1691,44 +1576,16 @@ impl App {
                     &self.environment_manager,
                     &defaults,
                 );
-                let defaults = defaults.config;
-                server_model_cleared = defaults.model.is_none();
-                let use_server_provider = matches!(
-                    app_server.thread_params_mode(),
-                    crate::app_server_session::ThreadParamsMode::Embedded
-                ) && self.harness_overrides.model.is_none()
-                    && !super::new_session::has_launch_setting(
-                        &config,
-                        &self.cli_kv_overrides,
-                        "model",
-                    )
-                    && self.harness_overrides.model_provider.is_none()
-                    && !super::new_session::has_launch_setting(
-                        &config,
-                        &self.cli_kv_overrides,
-                        "model_provider",
-                    );
-                super::new_session::overlay_new_session_defaults(
-                    &mut config,
-                    &defaults,
-                    &self.cli_kv_overrides,
-                    &self.harness_overrides,
-                );
-                // Embedded thread/start sends a provider ID alongside the selected model.
-                if use_server_provider {
-                    config.model_provider_id = defaults
-                        .model_provider
-                        .unwrap_or_else(|| "openai".to_string());
-                }
+                Some(defaults.config)
             }
-            Ok(None) => {}
+            Ok(None) => None,
             Err(error) => {
                 self.add_agents_overview_error(format!(
                     "Failed to load new session settings: {error}"
                 ));
                 return None;
             }
-        }
+        };
         // New sessions inherit explicit choices, not permissions restored from another task.
         if let Err(error) = self
             .apply_runtime_policy_overrides(&mut config, RuntimePolicyOverrideScope::ExplicitOnly)
@@ -1736,28 +1593,8 @@ impl App {
             self.add_agents_overview_error(format!("{error:#}"));
             return None;
         }
-        apply_managed_new_thread_defaults(
-            &mut config,
-            app_server.managed_new_thread_defaults(),
-            &self.cli_kv_overrides,
-            &self.harness_overrides,
-        );
-        if server_model_cleared
-            && config.model.is_none()
-            && (config.features.enabled(Feature::FastMode)
-                || config.features.enabled(Feature::UltrafastMode))
-        {
-            // Bootstrap's fallback model may be seeded from the client. Resolve tiers
-            // against the server catalog when config/read cleared the model.
-            config.model = self
-                .model_catalog
-                .models
-                .iter()
-                .find(|model| model.is_default)
-                .or_else(|| self.model_catalog.models.first())
-                .map(|model| model.model.clone());
-        }
-        Some((config, remote_cwd))
+        let choices = self.new_session_execution(&mut config, app_server, defaults.as_ref());
+        Some((config, local_settings, remote_cwd, choices))
     }
 
     pub(super) async fn stop_agents_overview_thread(

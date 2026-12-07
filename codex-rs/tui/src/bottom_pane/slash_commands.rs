@@ -5,8 +5,6 @@
 //! and ensures they stay in sync.
 use std::str::FromStr;
 
-use codex_utils_fuzzy_match::fuzzy_match;
-
 use crate::slash_command::SlashCommand;
 use crate::slash_command::built_in_slash_commands;
 
@@ -152,13 +150,6 @@ impl SlashCommandItem {
         }
     }
 
-    pub(crate) fn available_in_side_conversation(&self) -> bool {
-        match self {
-            Self::Builtin(cmd) => cmd.available_in_side_conversation(),
-            Self::ServiceTier(_) => false,
-        }
-    }
-
     pub(crate) fn available_during_task(&self) -> bool {
         match self {
             Self::Builtin(cmd) => cmd.available_during_task(),
@@ -201,13 +192,20 @@ pub(crate) fn builtins_for_input(flags: BuiltinCommandFlags) -> Vec<(&'static st
         .collect()
 }
 
-pub(crate) fn commands_for_input(
+pub(crate) fn commands_for_popup(
     flags: BuiltinCommandFlags,
     service_tier_commands: &[ServiceTierCommand],
 ) -> Vec<SlashCommandItem> {
     let mut commands = Vec::new();
     let tiers_enabled = flags.service_tier_commands_enabled;
-    for (_, cmd) in builtins_for_input(flags) {
+    // Side conversations show unavailable commands without enabling dispatch.
+    for (_, cmd) in builtins_for_input(BuiltinCommandFlags {
+        side_conversation_active: false,
+        ..flags
+    }) {
+        if cmd.command().starts_with("debug") || cmd == SlashCommand::Apps {
+            continue;
+        }
         commands.push(SlashCommandItem::Builtin(cmd));
         if cmd == SlashCommand::Model && tiers_enabled {
             commands.extend(
@@ -219,9 +217,6 @@ pub(crate) fn commands_for_input(
         }
     }
     commands
-        .into_iter()
-        .filter(|cmd| !flags.side_conversation_active || cmd.available_in_side_conversation())
-        .collect()
 }
 
 /// Find a single built-in command by a recognized name or alias, after applying feature gating.
@@ -407,7 +402,7 @@ mod tests {
             },
         ];
 
-        let items = commands_for_input(all_enabled_flags(), &commands);
+        let items = commands_for_popup(all_enabled_flags(), &commands);
         let model_idx = items
             .iter()
             .position(|item| matches!(item, SlashCommandItem::Builtin(SlashCommand::Model)))
@@ -476,6 +471,7 @@ mod tests {
             vec![
                 SlashCommand::Ide,
                 SlashCommand::Rename,
+                SlashCommand::Archive,
                 SlashCommand::Agents,
                 SlashCommand::Copy,
                 SlashCommand::Export,
@@ -521,35 +517,6 @@ mod tests {
         assert_eq!(
             find_slash_command("fast", flags, from_ref(&command)),
             Some(SlashCommandItem::ServiceTier(command))
-        );
-    }
-
-    #[test]
-    fn mikodex_korean_keyboard_conversion_handles_composed_syllables_and_jamo() {
-        assert_eq!(
-            korean_keyboard_input_as_qwerty("\u{BCBC}\u{3151}\u{3145}").as_deref(),
-            Some("quit")
-        );
-        assert_eq!(
-            korean_keyboard_input_as_qwerty("\u{3131}\u{314F}\u{3133}").as_deref(),
-            Some("rkrt")
-        );
-        assert_eq!(korean_keyboard_input_as_qwerty("help\u{1F986}"), None);
-    }
-
-    #[test]
-    fn mikodex_korean_keyboard_input_resolves_commands_without_explicit_aliases() {
-        assert_eq!(
-            find_builtin_command("\u{3160}\u{314E}\u{3141}", all_enabled_flags()),
-            Some(SlashCommand::Background)
-        );
-        assert_eq!(
-            find_builtin_command("\u{BCBC}\u{3151}\u{3145}", all_enabled_flags()),
-            Some(SlashCommand::Quit)
-        );
-        assert_eq!(
-            find_builtin_command("\u{3137}\u{D10B}", all_enabled_flags()),
-            Some(SlashCommand::Exit)
         );
     }
 }

@@ -2,7 +2,6 @@
 //! Choose against the displayed order before mutation; pending successors survive
 //! batched removals and duplicate completion notifications until the next repaint.
 
-use super::AGENTS_OVERVIEW_VIEW_ID;
 use super::App;
 use codex_protocol::ThreadId;
 use std::collections::HashSet;

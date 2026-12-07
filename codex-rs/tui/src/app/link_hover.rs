@@ -188,7 +188,7 @@ impl App {
         let Some((id, area)) = self.passive_link_drag else {
             return Ok(false);
         };
-        if self.conversation_focus_available(tui) {
+        if self.conversation_focus_available(tui) && !crate::tui::mouse_capture_disabled() {
             match event {
                 TuiEvent::Draw => {
                     if let Some(companion) = self.side_companions.get_mut(&id)
@@ -236,6 +236,8 @@ impl App {
     }
 
     pub(super) fn refresh_link_hover(&self, tui: &mut Tui) -> std::io::Result<()> {
+        let viewport = tui.terminal.last_known_screen_size.into();
+        let mut sidebar_divider = false;
         let shape = if tui
             .link_hover
             .mouse
@@ -244,6 +246,9 @@ impl App {
             || self.overlay.is_some()
         {
             PointerShape::Default
+        } else if let Some(drag) = self.divider_drag {
+            sidebar_divider = !drag.is_center();
+            PointerShape::Resize
         } else if self.conversation_focus_available(tui)
             && (self.agents_overview_dock_drag.is_some()
                 || tui.link_hover.mouse.is_some_and(|mouse| {
@@ -274,7 +279,10 @@ impl App {
         } else {
             PointerShape::Default
         };
-        if (shape == PointerShape::Resize) != (tui.link_hover.shape == PointerShape::Resize) {
+        if sidebar_divider != tui.link_hover.sidebar_divider
+            || (shape == PointerShape::Resize) != (tui.link_hover.shape == PointerShape::Resize)
+        {
+            tui.link_hover.sidebar_divider = sidebar_divider;
             tui.frame_requester().schedule_frame();
         }
         tui.link_hover.shape = shape;

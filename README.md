@@ -11,36 +11,27 @@ state with an installed Codex.
 - **Mikodex user-facing name.** The CLI is presented as Mikodex and runs with
   the `mikodex` command. OpenAI-facing APIs, protocols, authentication, and
   service identifiers retain Codex naming where compatibility requires it.
-- **Agent Command Center sidebar.** In the default layout, the Agent Command Center stays pinned in a
+- **Agent Command Center sidebar.** The Agent Command Center stays pinned in a
   left sidebar while the selected agent session appears in the main chat area.
-- **Hierarchical tasks.** Use `/task <instruction>` to start a persistent child task
-  under the current task. Agent-created `create_thread` tasks are also shown as
-  descendants, with tree connectors and creator labels in the Agent Command Center.
-- **Command reference sidebar.** In the default layout, a right sidebar lists available slash commands
+- **Command reference sidebar.** A right sidebar lists available slash commands
   with short descriptions when the terminal is wide enough (120 columns or
   more).
-- **Side conversations beside the main chat.** In the default full-screen terminal
+- **Side conversations beside the main chat.** In the full-screen terminal
   layout, `/side` keeps the main thread visible on the left and opens the side
   thread on the right. Click either pane or use `Ctrl+/` to switch which
-  conversation receives input. A custom panel tree can place the side session
-  in any row or column.
+  conversation receives input.
 - **Consistent panel separators.** Agent Command Center, command reference,
   and side-conversation boundaries use Unicode box drawing, with connected
   junctions where a horizontal divider meets a vertical panel edge.
-- **Latest activity slot.** Agent Command Center task details always reserve a
-  Latest activity heading and one content line. They show the active reasoning
-  summary when available, otherwise `No activity details available.`.
-- **Keyboard focus across panes.** In the default layout, with an empty chat draft, use
-  the left and right arrows to move through the Agent Command Center, main chat, optional
+- **Current activity preview.** Agent Command Center task details show a
+  Latest activity heading and reasoning summary when an active task has one.
+- **Keyboard focus across panes.** With an empty chat draft, use the left and
+  right arrows to move through the Agent Command Center, main chat, optional
   side chat, and command reference. The right reference scrolls with Up and
   Down when focused. Enter in the Agent Command Center still opens the selected
   session; arrows keep editing a nonempty draft while chat has focus.
-- **Resizable sidebars.** Drag either default dock divider with the mouse, or use
-  the keyboard controls below. Mikodex saves each width in your user config.
-- **Custom panel layouts.** Arrange the main chat, Agent Command Center, command
-  list, and an open side session in nested horizontal or vertical splits with
-  `/layout set`. Relative weights control each split and the layout persists in
-  your user config. See [docs/panel-layout.md](docs/panel-layout.md).
+- **Resizable sidebars.** Drag either dock divider with the mouse, or use the
+  keyboard controls below. Mikodex saves each width in your user config.
 - **Korean keyboard input for slash commands.** Slash commands work when typed
   with a Korean 2-set keyboard layout active. For example, `/벼ㅑㅅ` and `/ㄷ턋`
   are accepted as `/quit` and `/exit`; the same conversion works for other
@@ -51,9 +42,7 @@ state with an installed Codex.
 - **Animated chat backgrounds.** The built-in Codex logo animation runs when no
   personal background image is configured. During chat sessions, the animation
   or selected image remains visible as a subtle watermark in unused transcript
-  cells. The logo and custom images use the closest supported terminal colors
-  independently of OSC default-color queries, which may be unavailable over SSH.
-  Unknown color support safely falls back to the terminal default.
+  cells.
 - **Rolling release updates.** On Windows x64 package installs,
   `mikodex update` checks the Mikodex rolling release and its SHA-256 digest.
   It detects rebuilt files even when the package version stays the same, verifies
@@ -62,58 +51,6 @@ state with an installed Codex.
 - **Startup update prompt.** Windows x64 package installs check the rolling
   release during startup and offer Update now, Skip, or Skip until next version.
   The check detects a rebuilt package when its version number is unchanged.
-
-## Showcase
-
-These recordings use isolated demo workspaces and sample conversations. The first GIF shows the animated background continuing behind several chat exchanges.
-
-### 1. Animated background during chat
-
-![Mikodex background animation continuing behind a conversation with sample prompts](docs/assets/showcase/default-workspace.gif)
-
-Toggle the built-in animation with `/background on|off` (`/bga` for short), or set a custom image with `/background "<image path>"`.
-
-For example, register a local image with:
-
-```text
-/background "C:\Users\you\Pictures\background.png"
-```
-
-Mikodex stores a copy at `$MIKODEX_HOME/background/custom.png` and animates it while you chat.
-
-![Mikodex animating a user-provided background image](docs/assets/showcase/custom-background.gif)
-
-### 2. Parent and child tasks
-
-![Agent Command Center showing a task tree](docs/assets/showcase/agent-task-tree.gif)
-
-Mikodex-specific: child tasks appear below their parent in Agent Command Center, connected with box-drawing lines. The parent and its children stay together in the Pinned and Tasks lists.
-
-### 3. Flexible panel layout editor
-
-![Changing the default three-column layout to stack Agent Command Center above the main conversation, then adjusting it in the visual editor](docs/assets/showcase/flexible-panel-layout.gif)
-
-In a session, drag panel dividers to resize areas. `/layout edit` supports more varied arrangements with nested horizontal or vertical splits, plus panel placement and resizing.
-
-### 4. Display preferences
-
-![Toggling table rendering and sidebars](docs/assets/showcase/display-preferences.gif)
-
-Toggle the Agent Command Center and command list independently with `/sidebar acc on|off`
-and `/sidebar cl on|off`. When its sidebar is off, `/agents` and the left arrow open
-the full-screen view; the hidden rail does not take focus.
-
-### 5. Side session
-
-![Main and side conversations shown at the same time](docs/assets/showcase/side-session.gif)
-
-An open side session is an independent panel: place it in a custom layout and resize its split.
-
-### 6. Inline timestamps
-
-![Assistant messages and turn durations with inline timestamps](docs/assets/showcase/inline-timestamps.gif)
-
-Assistant messages and collapsed tool-output summaries show inline timestamps, so you can tell when each response or tool output appeared.
 
 ## Build and run
 
@@ -179,15 +116,11 @@ When the full-screen transcript layout is active, `/side` keeps the main
 conversation visible while the side session runs in a second pane. Click either
 pane or press `Ctrl+/` (the default side-conversation toggle) to switch focus.
 Drag the divider or use the keyboard resize shortcut above to change the split;
-the side pane starts at half the central chat area's width. A custom `/layout`
-can place the side session in any nested row or column with the other panels.
-Custom layout dividers remain draggable in the normal view; releasing a divider
-saves its new proportions to the layout setting.
+the side pane starts at half the central chat area's width.
 
 When the chat draft is empty, the left and right arrows move keyboard focus
-between visible panes. With the Agent Command Center rail on, the main chat moves left to it;
-with the rail off, Left opens the full-screen command center. Moving right enters an open side
-conversation, then the command reference.
+between visible panes. The main chat moves left to the Agent Command Center;
+moving right enters an open side conversation, then the command reference.
 From a side conversation, Left returns to the main chat. Focus the command
 reference to scroll its list with Up and Down, or click a dock to focus it.
 Arrow keys edit a nonempty draft normally while chat has focus.
@@ -197,20 +130,10 @@ Arrow keys edit a nonempty draft normally while chat has focus.
 Use these commands during a session; each change is saved in your user config and takes effect immediately.
 
 - /render table on|off enables or disables rich Markdown table rendering. /render or /render table shows the current setting.
-- /render cache shows the transcript layout cache limits. Set them with /render cache entries <1-1024> or /render cache memory <1-128>.
 - /sidebar agent-command-center on|off (alias: acc) controls the left Agent Command Center rail.
-- /sidebar command-list on|off (alias: cl) controls the command reference panel. /sidebar shows both settings.
-- /layout shows the saved arrangement. `/layout edit` opens a visual editor with a live preview, drag-and-drop pane placement, and draggable dividers. Save with `Enter`, cancel with `Esc`, or reset with `R`. `/layout set <expression>` changes it directly; `/layout reset` restores the default.
+- /sidebar command-list on|off (alias: cl) controls the right command reference rail. /sidebar shows both settings.
 
-The two panels can be toggled independently. In the default layout the command list requires a wide terminal; a custom layout can place it elsewhere. See [docs/panel-layout.md](docs/panel-layout.md) for the expression syntax and examples.
-
-The default layout cache limit is 128 entries and 32 MiB per transcript view. You can override it in your Mikodex config:
-
-    [tui.rendering]
-    layout_cache_entries = 128
-    layout_cache_mib = 32
-
-The memory limit estimates retained rendered text and image pixels. Each main, parked side-session, and document-preview view has its own cache limit, so this is not a cap on total process memory. A single visible layout larger than the limit can remain cached to avoid repeatedly rebuilding it.
+The two rails can be toggled independently. The command list still requires a wide terminal.
 
 ## Automated checks
 

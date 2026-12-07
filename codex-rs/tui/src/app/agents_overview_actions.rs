@@ -8,6 +8,7 @@ use crate::app_event::AgentsOverviewAction;
 use crate::app_event::AppEvent;
 use crate::app_server_session::AppServerSession;
 use crate::backend_id::BackendId;
+use crate::bottom_pane::BottomPaneView;
 use crate::bottom_pane::SelectionItem;
 use crate::bottom_pane::SelectionViewParams;
 use crate::chatwidget::ChatWidget;
@@ -192,6 +193,9 @@ impl App {
         self.cancel_agents_overview_refresh(backend_id);
         if backend_id == app_server.backend_id() {
             self.refresh_agents_overview_threads(app_server);
+        } else if let Some(handle) = self.backend_registry.request_handle(backend_id) {
+            self.agents_overview.pin_refresh_requested = true;
+            self.start_agents_overview_refresh_for_backend(backend_id, handle);
         }
 
         self.repaint_agents_overview();
@@ -235,8 +239,8 @@ impl App {
             ),
             AgentsOverviewAction::Delete => (
                 format!("Permanently delete “{name}”?"),
-                "Tasks with saved side chats stay intact. Otherwise, deleting this task stops its running work and permanently deletes its history and its child agents’ history.",
-                "Permanently delete task and child agents",
+                "This stops running work and permanently deletes this task, its child agents, and its saved side chats.",
+                "Permanently delete task and history",
             ),
         };
         self.chat_widget.show_selection_view(SelectionViewParams {
@@ -348,7 +352,11 @@ impl App {
                 attempted = true;
                 match action {
                     AgentsOverviewAction::Archive => app_server.thread_archive(thread_id).await,
-                    AgentsOverviewAction::Delete => app_server.thread_delete(thread_id).await,
+                    AgentsOverviewAction::Delete => {
+                        app_server
+                            .delete_thread_with_saved_side_chats(thread_id)
+                            .await
+                    }
                 }
             }
             .await;

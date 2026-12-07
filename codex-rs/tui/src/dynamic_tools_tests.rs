@@ -111,7 +111,7 @@ async fn test_server(
         .to_string();
     server
         .resume_thread(
-            &crate::local_settings::LocalSettings::from(&config),
+            &crate::test_support::client_settings(&config),
             config,
             ThreadId::from_string(&target)?,
             ResumeModelSettings::RestoreFromThread,
@@ -130,6 +130,7 @@ async fn call_tool(
     execute(
         server.request_handle(),
         DynamicToolCallParams {
+            supported_result_format: None,
             thread_id: source.to_string(),
             turn_id: "persisted-turn".to_string(),
             call_id: "call-1".to_string(),
@@ -145,7 +146,6 @@ async fn call_tool(
         Features::with_defaults(),
         status_receiver,
         /*app_event_tx*/ None,
-        TaskLineageStore::default(),
     )
     .await
 }
@@ -308,7 +308,8 @@ stream_max_retries = 0
                         return Ok::<_, color_eyre::eyre::Report>(());
                     }
                 }
-                codex_app_server_client::AppServerEvent::ThreadStreamReconnected(_)
+                codex_app_server_client::AppServerEvent::CloudInventoryChanged(_)
+                | codex_app_server_client::AppServerEvent::ThreadStreamReconnected(_)
                 | codex_app_server_client::AppServerEvent::ThreadStreamDisconnected(_) => {}
                 codex_app_server_client::AppServerEvent::Lagged { .. }
                 | codex_app_server_client::AppServerEvent::Disconnected { .. } => {
@@ -491,62 +492,6 @@ fn file_backed_image_generation_is_retained_as_a_reference() -> color_eyre::Resu
         })
     );
     Ok(())
-}
-
-#[test]
-fn mikodex_task_lineage_metadata_is_in_thread_list_summary() {
-    let home = tempfile::tempdir().expect("home");
-    let child = ThreadId::new();
-    let parent = ThreadId::new();
-    let lineage = TaskLineageStore::new(home.path());
-    lineage
-        .record(child, parent, TaskCreationOrigin::UserCommand)
-        .expect("record lineage");
-    let thread = Thread {
-        originator: None,
-        environments: None,
-        id: child.to_string(),
-        extra: None,
-        project_id: None,
-        daybreak_enabled: None,
-        daybreak_program_propagation_enrolled: None,
-        session_id: child.to_string(),
-        forked_from_id: None,
-        attached_to_thread_id: None,
-        parent_thread_id: None,
-        preview: "Child task".to_string(),
-        ephemeral: false,
-        section: None,
-        section_entered_at: None,
-        history_mode: Default::default(),
-        model_provider: "openai".to_string(),
-        model: None,
-        reasoning_effort: None,
-        created_at: 0,
-        updated_at: 1,
-        recency_at: Some(1),
-        status: ThreadStatus::Idle,
-        path: None,
-        cwd: codex_utils_absolute_path::AbsolutePathBuf::try_from(
-            std::env::current_dir().expect("current directory"),
-        )
-        .expect("absolute current directory")
-        .into(),
-        cli_version: "0.172.0".to_string(),
-        source: codex_app_server_protocol::SessionSource::Cli,
-        can_accept_direct_input: Some(true),
-        thread_source: None,
-        agent_nickname: None,
-        agent_role: None,
-        git_info: None,
-        name: Some("Child task".to_string()),
-        turns: Vec::new(),
-    };
-
-    let summary = thread_summary(&thread, &lineage);
-    assert_eq!(summary["parentThreadId"], Value::Null);
-    assert_eq!(summary["mikodexParentThreadId"], parent.to_string());
-    assert_eq!(summary["mikodexCreatedBy"], "user-command");
 }
 
 #[tokio::test]

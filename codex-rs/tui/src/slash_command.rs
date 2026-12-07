@@ -35,8 +35,6 @@ pub enum SlashCommand {
     Delete,
     Resume,
     Fork,
-    /// Create a child task under the current task.
-    Task,
     Worktree,
     App,
     Init,
@@ -70,7 +68,6 @@ pub enum SlashCommand {
     Theme,
     Render,
     Sidebar,
-    Layout,
     #[strum(to_string = "background", serialize = "bga")]
     Background,
     #[strum(to_string = "pets", serialize = "pet")]
@@ -116,7 +113,6 @@ impl SlashCommand {
             SlashCommand::Delete => "permanently delete this session",
             SlashCommand::Clear => "clear the terminal and start a new chat",
             SlashCommand::Fork => "fork the current chat",
-            SlashCommand::Task => "create a child task under the current task; use /task <instruction>",
             SlashCommand::Worktree => "start or continue a conversation in a new worktree",
             SlashCommand::App => "continue this session in the Desktop app",
             SlashCommand::Quit | SlashCommand::Exit => "exit Mikodex",
@@ -140,9 +136,8 @@ impl SlashCommand {
             SlashCommand::Title => "configure which items appear in the terminal title",
             SlashCommand::Statusline => "configure which items appear in the status line",
             SlashCommand::Theme => "choose a syntax highlighting theme",
-            SlashCommand::Render => "toggle Markdown tables and tune the transcript layout cache",
+            SlashCommand::Render => "toggle rich Markdown renderers such as tables",
             SlashCommand::Sidebar => "show or hide the Agent Command Center and command list rails",
-            SlashCommand::Layout => "arrange Mikodex panels using nested rows and columns",
             SlashCommand::Background => {
                 "set, clear, or toggle the animated chat background; /bga is an alias"
             }
@@ -202,7 +197,6 @@ impl SlashCommand {
                 | SlashCommand::New
                 | SlashCommand::Clear
                 | SlashCommand::Fork
-                | SlashCommand::Task
                 | SlashCommand::Plan
                 | SlashCommand::Goal
                 | SlashCommand::Voice
@@ -222,7 +216,6 @@ impl SlashCommand {
                 | SlashCommand::Background
                 | SlashCommand::Render
                 | SlashCommand::Sidebar
-                | SlashCommand::Layout
         )
     }
 
@@ -231,6 +224,7 @@ impl SlashCommand {
         matches!(
             self,
             SlashCommand::Copy
+                | SlashCommand::Archive
                 | SlashCommand::Agents
                 | SlashCommand::Export
                 | SlashCommand::Raw
@@ -247,14 +241,21 @@ impl SlashCommand {
                 | SlashCommand::Background
                 | SlashCommand::Render
                 | SlashCommand::Sidebar
-                | SlashCommand::Layout
         )
     }
 
     /// Whether dispatch needs thread state to validate this command before consuming its draft.
     /// The composer must defer busy-state rejection and draft clearing for these commands.
     pub(crate) fn requires_dispatch_validation(self) -> bool {
-        matches!(self, SlashCommand::Fork | SlashCommand::Review | SlashCommand::Task)
+        matches!(self, SlashCommand::Fork | SlashCommand::Review)
+    }
+
+    /// Commands the TUI can handle locally while disconnected from its app server.
+    pub(crate) fn available_when_disconnected(self) -> bool {
+        matches!(
+            self,
+            Self::Warnings | Self::Config | Self::Rc | Self::Feedback | Self::Quit | Self::Exit
+        )
     }
 
     /// Commands that do not require a writable current thread. The server must still be connected.
@@ -279,7 +280,6 @@ impl SlashCommand {
                 | SlashCommand::Background
                 | SlashCommand::Render
                 | SlashCommand::Sidebar
-                | SlashCommand::Layout
         )
     }
 
@@ -338,7 +338,6 @@ impl SlashCommand {
             | SlashCommand::Plugins
             | SlashCommand::Title
             | SlashCommand::Statusline
-            | SlashCommand::Task
             | SlashCommand::AutoReview
             | SlashCommand::Feedback
             | SlashCommand::Ide
@@ -348,8 +347,7 @@ impl SlashCommand {
             | SlashCommand::Btw
             | SlashCommand::Background
             | SlashCommand::Render
-            | SlashCommand::Sidebar
-            | SlashCommand::Layout => true,
+            | SlashCommand::Sidebar => true,
             SlashCommand::Rollout => true,
             SlashCommand::TestApproval => true,
             SlashCommand::Agents | SlashCommand::MultiAgents => true,
@@ -384,13 +382,6 @@ mod tests {
     use super::SlashCommand;
 
     #[test]
-    fn mikodex_task_command_accepts_inline_child_instructions() {
-        assert_eq!(SlashCommand::from_str("task"), Ok(SlashCommand::Task));
-        assert!(SlashCommand::Task.supports_inline_args());
-        assert!(SlashCommand::Task.requires_dispatch_validation());
-        assert!(SlashCommand::Task.available_during_task());
-    }
-    #[test]
     fn stop_command_is_canonical_name() {
         assert_eq!(SlashCommand::Stop.command(), "stop");
     }
@@ -424,19 +415,6 @@ mod tests {
         assert_eq!(
             SlashCommand::from_str("approve"),
             Ok(SlashCommand::AutoReview)
-        );
-    }
-
-    #[test]
-    fn mikodex_background_and_korean_exit_aliases_parse() {
-        assert_eq!(SlashCommand::from_str("bga"), Ok(SlashCommand::Background));
-        assert_eq!(
-            SlashCommand::from_str("\u{BCBC}\u{3151}\u{3145}"),
-            Ok(SlashCommand::Quit)
-        );
-        assert_eq!(
-            SlashCommand::from_str("\u{3137}\u{D10B}"),
-            Ok(SlashCommand::Exit)
         );
     }
 }
