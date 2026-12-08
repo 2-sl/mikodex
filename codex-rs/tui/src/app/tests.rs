@@ -3190,6 +3190,7 @@ fn attach_live_thread_for_selection_rejects_unmaterialized_fallback_threads() ->
 }
 
 enum DuringOpen {
+    RestoreState,
     Navigate,
     Close,
     Approval,
@@ -3340,6 +3341,36 @@ async fn reopen_saved_side_chat(during: DuringOpen) -> Result<()> {
     }
     let size = Size::new(/*width*/ 208, /*height*/ 14);
     let narrow = Size::new(/*width*/ 106, size.height);
+    if matches!(during, DuringOpen::RestoreState) {
+        assert_eq!(app.current_displayed_thread_id(), Some(parent));
+        let target = sidebar_loading::Target {
+            backend_id: server.backend_id(),
+            parent,
+            child,
+        };
+        app.open_saved_chat(&mut tui, &mut server, target).await?;
+        time::timeout(Duration::from_secs(10), async {
+            while app.current_displayed_thread_id() != Some(child) {
+                let event = app.saved_openings.next_event(&mut events).await
+                    .expect("saved chat restore event");
+                boxed_future!(app.handle_event(&mut tui, &mut server, event)).await?;
+            }
+            Ok::<(), color_eyre::eyre::Report>(())
+        })
+        .await??;
+
+        assert_eq!(app.active_side_parent_thread_id(), Some(parent));
+        assert!(app.sidebar().expect("visible sidebar").chat_tabs().choice_index(child).is_some());
+        {
+            let store = app.thread_event_channels[&child].store.lock().await;
+            let [restored] = store.turns.as_slice() else {
+                panic!("expected only the saved child turn");
+            };
+            assert_eq!(restored.items, expected_child_turn.items);
+        }
+        server.shutdown().await?;
+        return Ok(());
+    }
     let mut states = Vec::new();
     let mut capture = |label: &str, frame: String| {
         let sidebar = frame

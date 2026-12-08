@@ -73,7 +73,7 @@ mod tests {
     use tempfile::TempDir;
 
     #[test]
-    fn find_codex_home_env_missing_path_is_fatal() {
+    fn mikodex_find_codex_home_env_missing_path_is_fatal() {
         let temp_home = TempDir::new().expect("temp home");
         let missing = temp_home.path().join("missing-codex-home");
         let missing_str = missing
@@ -89,7 +89,7 @@ mod tests {
     }
 
     #[test]
-    fn find_codex_home_env_file_path_is_fatal() {
+    fn mikodex_find_codex_home_env_file_path_is_fatal() {
         let temp_home = TempDir::new().expect("temp home");
         let file_path = temp_home.path().join("codex-home.txt");
         fs::write(&file_path, "not a directory").expect("write temp file");
@@ -106,7 +106,7 @@ mod tests {
     }
 
     #[test]
-    fn find_codex_home_env_valid_directory_canonicalizes() {
+    fn mikodex_find_codex_home_env_valid_directory_canonicalizes() {
         let temp_home = TempDir::new().expect("temp home");
         let temp_str = temp_home
             .path()
@@ -123,7 +123,7 @@ mod tests {
     }
 
     #[test]
-    fn find_codex_home_without_env_uses_default_home_dir() {
+    fn mikodex_find_codex_home_without_env_uses_default_home_dir() {
         let resolved =
             find_codex_home_from_env(/*codex_home_env*/ None).expect("default MIKODEX_HOME");
         let mut expected = home_dir().expect("home dir");

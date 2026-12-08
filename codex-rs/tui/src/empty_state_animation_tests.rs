@@ -245,7 +245,7 @@ fn loop_closes_and_light_themes_preserve_coverage() {
 }
 
 #[test]
-fn background_only_keeps_logo_visible_and_composer_shaded() {
+fn mikodex_background_only_keeps_logo_visible_and_composer_shaded() {
     let colors = terminal_palette::DefaultColors {
         fg: None,
         bg: (210, 221, 235),
@@ -265,13 +265,13 @@ fn background_only_keeps_logo_visible_and_composer_shaded() {
             .map(|cell| cell.fg)
             .collect::<std::collections::HashSet<_>>();
         let fill = crate::style::user_message_style().bg;
-        insta::assert_snapshot!(format!("Logo {ink:?}, composer {fill:?}"), @"Logo {Reset}, composer Some(Rgb(201, 212, 225))");
+        insta::assert_snapshot!(format!("Logo {ink:?}, composer {fill:?}"), @"Logo {Rgb(210, 221, 235)}, composer Some(Rgb(201, 212, 225))");
     });
 
 }
 
 #[test]
-fn default_logo_keeps_color_when_osc_palette_is_unavailable() {
+fn mikodex_default_logo_keeps_color_when_osc_palette_is_unavailable() {
     terminal_palette::with_test_default_colors(
         None::<crate::terminal_probe::DefaultColors>,
         || {

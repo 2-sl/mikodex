@@ -4334,3 +4334,38 @@ async fn command_center_new_actions_use_selection_and_leave_metadata_text_alone(
         })
     ));
 }
+
+#[tokio::test]
+async fn mikodex_fresh_session_lists_existing_indexed_task() -> Result<()> {
+    let mut app = make_test_app().await;
+    trust_fixture_folders(&mut app);
+    let config = app.config.clone();
+    let id = ThreadId::from_string(&app_test_support::create_fake_rollout_with_source(
+        &config.codex_home,
+        "2025-01-01T12-00-00",
+        "2025-01-01T12:00:00Z",
+        "Earlier Mikodex task",
+        Some(&config.model_provider_id),
+        /*git_info*/ None,
+        codex_protocol::protocol::SessionSource::Cli,
+    ).expect("write existing task rollout"))?;
+    let mut server = Box::pin(crate::start_embedded_app_server_for_picker(&config)).await?;
+    server.resume_thread(
+        &app.local_settings,
+        config.clone(),
+        id,
+        crate::app_server_session::ResumeModelSettings::PreserveExistingThread,
+    ).await?;
+    let fresh = server.start_thread(&config).await?.session.thread_id;
+    app.primary_thread_id = Some(fresh);
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    app.app_event_tx = crate::app_event_sender::AppEventSender::new(tx);
+    app.backend_registry.connect(&server);
+    assert!(!app.agents_overview.threads.contains_key(&id));
+    app.refresh_agents_overview_threads(&server);
+    finish_overview_refresh(&mut app, &server, &mut rx).await;
+    assert!(app.agents_overview.threads.contains_key(&id));
+    assert_eq!(app.primary_thread_id, Some(fresh));
+    server.shutdown().await?;
+    Ok(())
+}

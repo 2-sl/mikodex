@@ -17,6 +17,23 @@ pub(crate) struct VersionInfo {
     pub(crate) dismissed_version: Option<String>,
 }
 
+impl VersionInfo {
+    #[cfg(any(test, not(debug_assertions)))]
+    pub(crate) fn has_uninstalled_rolling_asset(
+        &self,
+        receipt_matches: impl FnOnce(&str) -> bool,
+    ) -> bool {
+        self.latest_asset_sha256
+            .as_deref()
+            .is_some_and(|digest| !receipt_matches(digest))
+    }
+
+    #[cfg(any(test, not(debug_assertions)))]
+    pub(crate) fn popup_was_dismissed(&self, latest: &str) -> bool {
+        self.dismissed_version.as_deref() == Some(latest)
+    }
+}
+
 const VERSION_FILENAME: &str = "version.json";
 
 pub(crate) fn version_filepath(config: &Config) -> PathBuf {

@@ -1,0 +1,18 @@
+# Mikodex specification coverage
+
+Run the focused suites from codex-rs with RUST_MIN_STACK set to 8388608 on Windows:
+
+- cargo test -p codex-tui --lib mikodex_ -- --test-threads=1
+- cargo test -p codex-cli --bin mikodex mikodex_ -- --test-threads=1
+- cargo test -p codex-utils-home-dir --lib mikodex_ -- --test-threads=1
+
+| Spec area | Automated checks | Remaining integration coverage |
+| --- | --- | --- |
+| Identity and data | Default home, override canonicalization, invalid overrides | Packaged CLI name and isolation of real login and daemon state |
+| Agent Command Center | Narrow task rows, single details slot, divider, tree collapse, parent metadata, persistence, existing indexed task refresh after a fresh thread starts, full-screen fallback | Full launch through the CLI and interactive task switching |
+| Panel layout | Nested splits, unavailable panes, editor drag and swap, normal-view resize model, junctions, settings, saved side-chat ID and history after restart | Default command panel width threshold, full mouse and keyboard routing, restart with an edited layout through a real terminal |
+| Transcript and input | Timestamp placement, raw table rendering, preference dispatch and persistence, cache budgets, Korean keyboard | Timestamp placement across actual session replay |
+| Background | Custom image persistence and toggle, compositing, default and custom color without OSC | Clear through the normal command and live SSH terminal behavior |
+| Windows updates | Digest receipt, changed same-version file tree, path safety, download digest rejection, prompt choices, same-version asset and dismissal decision, real swap in temporary directories, daemon sync eligibility and once-per-digest marker | Full startup prompt with a packaged binary and mock release service, actual daemon replacement and log in an isolated installed package |
+
+The swap test requires Windows PowerShell and uses temporary directories only. Do not use a developer's active installation or daemon for integration checks.

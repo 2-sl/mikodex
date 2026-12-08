@@ -79,30 +79,21 @@ pub async fn run_if_supported() -> anyhow::Result<bool> {
 }
 
 #[cfg(windows)]
-pub async fn sync_managed_daemon_after_rolling_update() {
-    let Some(install) = current_install() else {
-        return;
-    };
+fn claim_daemon_sync(install: &Install, log_dir: &Path) -> std::io::Result<Option<PathBuf>> {
     let receipt = fs::read(install.root.join(RECEIPT_FILE))
         .ok()
         .and_then(|bytes| serde_json::from_slice::<UpdateReceipt>(&bytes).ok());
     let Some(receipt) = receipt else {
-        return;
+        return Ok(None);
     };
     if receipt.tag_name != ROLLING_TAG
         || receipt.package_version != install.version
         || receipt.asset_sha256.len() != 64
         || !receipt.asset_sha256.bytes().all(|byte| byte.is_ascii_hexdigit())
     {
-        return;
+        return Ok(None);
     }
 
-    let Ok(log_path) = update_log_path() else {
-        return;
-    };
-    let Some(log_dir) = log_path.parent() else {
-        return;
-    };
     let attempt_path = log_dir.join(format!(
         "daemon-sync-{}.attempted",
         receipt.asset_sha256.to_ascii_lowercase()
@@ -114,13 +105,33 @@ pub async fn sync_managed_daemon_after_rolling_update() {
     {
         Ok(mut marker) => {
             let _ = writeln!(marker, "{}", install.version);
+            Ok(Some(attempt_path))
         }
-        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => return,
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+
+#[cfg(windows)]
+pub async fn sync_managed_daemon_after_rolling_update() {
+    let Some(install) = current_install() else {
+        return;
+    };
+    let Ok(log_path) = update_log_path() else {
+        return;
+    };
+    let Some(log_dir) = log_path.parent() else {
+        return;
+    };
+    let attempt_path = match claim_daemon_sync(&install, log_dir) {
+        Ok(Some(path)) => path,
+        Ok(None) => return,
         Err(error) => {
             eprintln!("warning: failed to record managed daemon sync attempt: {error}");
             return;
         }
-    }
+    };
 
     let append_log = |message: &str| {
         if let Ok(mut log) = fs::OpenOptions::new().create(true).append(true).open(&log_path) {

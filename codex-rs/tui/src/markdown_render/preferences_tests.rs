@@ -69,7 +69,7 @@ fn disabled_mermaid_keeps_unsupported_source_without_notice() {
 }
 
 #[test]
-fn disabled_tables_keep_markdown_fences_and_cell_markup() {
+fn mikodex_disabled_tables_keep_markdown_fences_and_cell_markup() {
     init(TuiRendering {
         tables: false,
         ..Default::default()

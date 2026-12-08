@@ -56,9 +56,7 @@ pub fn get_upgrade_version(config: &Config) -> Option<String> {
 
     info.and_then(|info| {
         let update_available = if is_mikodex_rolling {
-            info.latest_asset_sha256
-                .as_deref()
-                .is_some_and(|digest| !mikodex_rolling_receipt_matches(digest))
+            info.has_uninstalled_rolling_asset(mikodex_rolling_receipt_matches)
         } else {
             is_newer(&info.latest_version, CODEX_CLI_VERSION).unwrap_or(false)
         };
@@ -265,7 +263,7 @@ pub fn get_upgrade_version_for_popup(config: &Config) -> Option<String> {
     let latest = get_upgrade_version(config)?;
     // If the user dismissed this exact version previously, do not show the popup.
     if let Ok(info) = read_version_info(&version_file)
-        && info.dismissed_version.as_deref() == Some(latest.as_str())
+        && info.popup_was_dismissed(&latest)
     {
         return None;
     }

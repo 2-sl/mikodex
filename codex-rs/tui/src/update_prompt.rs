@@ -311,7 +311,7 @@ mod tests {
     }
 
     #[test]
-    fn update_prompt_confirm_selects_update() {
+    fn mikodex_update_prompt_confirm_selects_update() {
         let mut screen = new_prompt();
         screen.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
         assert!(screen.is_done());
@@ -319,7 +319,7 @@ mod tests {
     }
 
     #[test]
-    fn update_prompt_dismiss_option_leaves_prompt_in_normal_state() {
+    fn mikodex_update_prompt_dismiss_option_leaves_prompt_in_normal_state() {
         let mut screen = new_prompt();
         screen.handle_key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
         screen.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
@@ -328,7 +328,7 @@ mod tests {
     }
 
     #[test]
-    fn update_prompt_dont_remind_selects_dismissal() {
+    fn mikodex_update_prompt_dont_remind_selects_dismissal() {
         let mut screen = new_prompt();
         screen.handle_key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
         screen.handle_key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
@@ -338,7 +338,7 @@ mod tests {
     }
 
     #[test]
-    fn update_prompt_ctrl_c_skips_update() {
+    fn mikodex_update_prompt_ctrl_c_skips_update() {
         let mut screen = new_prompt();
         screen.handle_key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL));
         assert!(screen.is_done());
@@ -346,7 +346,7 @@ mod tests {
     }
 
     #[test]
-    fn update_prompt_navigation_wraps_between_entries() {
+    fn mikodex_update_prompt_navigation_wraps_between_entries() {
         let mut screen = new_prompt();
         screen.handle_key(KeyEvent::new(KeyCode::Up, KeyModifiers::NONE));
         assert_eq!(screen.highlighted, UpdateSelection::DontRemind);
