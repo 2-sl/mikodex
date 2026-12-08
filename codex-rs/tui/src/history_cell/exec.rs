@@ -12,6 +12,7 @@ use crate::width::display_width;
 pub(crate) struct UnifiedExecInteractionCell {
     command_display: Option<String>,
     stdin: String,
+    timestamp: String,
 }
 
 impl UnifiedExecInteractionCell {
@@ -19,7 +20,14 @@ impl UnifiedExecInteractionCell {
         Self {
             command_display,
             stdin,
+            timestamp: crate::clock_format::format_local_timestamp(chrono::Local::now()),
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_timestamp(mut self, timestamp: impl Into<String>) -> Self {
+        self.timestamp = timestamp.into();
+        self
     }
 }
 
@@ -30,11 +38,11 @@ impl HistoryCell for UnifiedExecInteractionCell {
         } else {
             "Sent terminal input"
         };
-        vec![
-            self.command_display
-                .as_ref()
-                .map_or_else(|| action.to_string(), |cmd| format!("{action} · {cmd}")),
-        ]
+        let label = self.command_display.as_ref().map_or_else(
+            || action.to_string(),
+            |cmd| format!("{action} \u{00b7} {cmd}"),
+        );
+        vec![format!("{label} \u{2022} {}", self.timestamp)]
     }
 
     fn display_lines(&self, _width: u16) -> Vec<Line<'static>> {

@@ -441,3 +441,24 @@ impl TranscriptView {
         entry.row.clone()
     }
 }
+
+#[cfg(test)]
+mod mikodex_tests {
+    use super::ToolGroup;
+
+    #[test]
+    fn grouped_tool_call_summary_keeps_last_call_timestamp_at_the_end() {
+        let group = ToolGroup {
+            calls: vec![
+                "Searched for earlier query \u{2022} 5:00 PM".into(),
+                "Sent terminal input \u{00b7} ssh foo@host \u{2022} 5:01 PM".into(),
+            ],
+            ..ToolGroup::default()
+        };
+
+        assert_eq!(
+            group.label(),
+            "2 tool calls \u{00b7} Sent terminal input \u{00b7} ssh foo@host \u{2022} 5:01 PM"
+        );
+    }
+}

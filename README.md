@@ -47,7 +47,7 @@ state with an installed Codex.
   built-in commands.
 - **Inline activity timestamps.** Assistant timestamps stay on their message line.
   Collapsed tool-output timestamps appear beside the `+ N lines (Ctrl+T to expand)`
-  control.
+  control and at the end of grouped `N tool calls` summaries.
 - **Animated chat backgrounds.** The built-in Codex logo animation runs when no
   personal background image is configured. During chat sessions, the animation
   or selected image remains visible as a subtle watermark in unused transcript
@@ -113,7 +113,7 @@ An open side session is an independent panel: place it in a custom layout and re
 
 ![Assistant messages and turn durations with inline timestamps](docs/assets/showcase/inline-timestamps.gif)
 
-Assistant messages and collapsed tool-output summaries show inline timestamps, so you can tell when each response or tool output appeared.
+Assistant messages, collapsed tool-output controls, and grouped `N tool calls` summaries show inline timestamps. A grouped summary uses the time of its last tool call.
 
 ## Build and run
 

@@ -622,6 +622,17 @@ fn unified_exec_interaction_cell_retains_detailed_input() {
 }
 
 #[test]
+fn mikodex_unified_exec_interaction_tool_call_label_includes_timestamp() {
+    let cell = new_unified_exec_interaction(Some("ssh foo@host".to_string()), "ls".to_string())
+        .with_timestamp("5:01 PM");
+
+    assert_eq!(
+        cell.tool_call_labels(),
+        vec!["Sent terminal input \u{00b7} ssh foo@host \u{2022} 5:01 PM"]
+    );
+}
+
+#[test]
 fn unified_exec_interaction_cell_retains_detailed_wait() {
     let cell = new_unified_exec_interaction(/*command_display*/ None, String::new());
     let lines = render_transcript(&cell);
