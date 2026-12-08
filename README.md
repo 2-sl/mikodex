@@ -30,6 +30,8 @@ state with an installed Codex.
 - **Latest activity slot.** Agent Command Center task details always reserve a
   Latest activity heading and one content line. They show the active reasoning
   summary when available, otherwise `No activity details available.`.
+- **Scrollable task panels.** Use the mouse wheel over the task list or Task
+  details panel to browse content that does not fit in the current panel size.
 - **Keyboard focus across panes.** In the default layout, with an empty chat draft, use
   the left and right arrows to move through the Agent Command Center, main chat, optional
   side chat, and command reference. The right reference scrolls with Up and

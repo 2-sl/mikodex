@@ -197,6 +197,10 @@ pub(super) struct AgentsOverviewViewState {
     scroll_area: Rect,
     scroll_limit: usize,
     short_page_starts: Vec<usize>,
+    details_scroll: usize,
+    details_scroll_area: Rect,
+    details_scroll_limit: usize,
+    details_scroll_thread: Option<ThreadId>,
     wheel_scrolled: bool,
     selection_offscreen: bool,
     list_width: u16,
@@ -665,6 +669,11 @@ impl AgentsOverviewView {
 
     fn render_details(&self, area: Rect, buf: &mut Buffer) {
         let Some(row) = self.selected_row() else {
+            let mut state = self.state();
+            state.details_scroll_area = area;
+            state.details_scroll = 0;
+            state.details_scroll_limit = 0;
+            state.details_scroll_thread = None;
             return;
         };
         let (status, dot) = Self::status(row);
@@ -764,24 +773,24 @@ impl AgentsOverviewView {
                     ),
                 );
             }
-            let mut details = wrap(details);
-            if !row.details.usage_lines.is_empty()
-                && details.len() > usize::from(area.height).saturating_sub(lines.len())
-            {
-                // Activity and usage take precedence over repeating the original prompt.
-                lines.truncate(prompt_start);
-            }
-            let available = usize::from(area.height).saturating_sub(lines.len());
-            if details.len() > available {
-                details.truncate(available);
-                if let Some(last) = details.last_mut() {
-                    *last = HyperlinkLine::new("…".dim().into());
-                }
-            }
+            let details = wrap(details);
             lines.splice(details_start..details_start, details);
         }
-        Paragraph::new(visible_lines(lines.clone())).render(area, buf);
-        mark_buffer_hyperlinks(buf, area, &lines, /*scroll_rows*/ 0);
+        let scroll = {
+            let mut state = self.state();
+            if state.details_scroll_thread != Some(row.thread_id) {
+                state.details_scroll = 0;
+                state.details_scroll_thread = Some(row.thread_id);
+            }
+            state.details_scroll_area = area;
+            state.details_scroll_limit = lines.len().saturating_sub(usize::from(area.height));
+            state.details_scroll = state.details_scroll.min(state.details_scroll_limit);
+            state.details_scroll
+        };
+        Paragraph::new(visible_lines(lines.clone()))
+            .scroll((scroll.min(usize::from(u16::MAX)) as u16, 0))
+            .render(area, buf);
+        mark_buffer_hyperlinks(buf, area, &lines, scroll);
     }
 }
 

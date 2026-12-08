@@ -290,6 +290,11 @@ impl Renderable for AgentsOverviewView {
         }
         let mut state = self.state();
         state.row_hits.clear();
+        state.details_scroll_area = if help || layout.details.is_empty() {
+            Rect::default()
+        } else {
+            layout.details
+        };
         let header_active = self.hint_focus.is_active() && !help;
         let stacked_details = layout.gap.height == 1 && layout.gap.width > 1;
         state.details_divider_area = stacked_details.then_some(layout.gap);

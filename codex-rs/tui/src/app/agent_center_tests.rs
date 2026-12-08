@@ -751,6 +751,73 @@ async fn live_center_pages_visible_rows_without_wrapping() {
 }
 
 #[tokio::test]
+async fn live_center_scrolls_task_details_without_scrolling_the_task_list() {
+    let app = make_test_app().await;
+    let ids = (100..130).map(ThreadId::from_u128).collect::<Vec<_>>();
+    let threads = ids
+        .iter()
+        .enumerate()
+        .map(|(index, &id)| {
+            let mut thread = overview_thread(
+                id,
+                /*parent_thread_id*/ None,
+                &format!("Scroll task {index:02}"),
+                ThreadStatus::Idle,
+            );
+            thread.updated_at -= index as i64;
+            thread
+        })
+        .collect::<Vec<_>>();
+    let mut view = app.agents_overview_view(threads, Some(ids[0]));
+    let selected = view.selected_index().expect("selected task");
+    view.rows[selected].details.lines = (0..40)
+        .map(|index| ratatui::text::Line::from(format!("Activity detail {index:02}")))
+        .collect();
+
+    let width = 120;
+    let height = 20;
+    let initial = screen(&view, width, height);
+    assert!(initial.contains("Activity detail 00"), "{initial}");
+    assert!(!initial.contains("Activity detail 39"), "{initial}");
+
+    let details_wheel = MouseEvent {
+        kind: ScrollDown,
+        column: 100,
+        row: 10,
+        ..WHEEL_DOWN
+    };
+    let mut bottom = initial.clone();
+    let mut scrolls = 0;
+    while view.scroll_mouse(details_wheel) {
+        bottom = screen(&view, width, height);
+        scrolls += 1;
+        assert!(scrolls < 100, "details wheel did not reach the end");
+    }
+    assert!(scrolls > 0, "the details panel did not scroll");
+    assert!(bottom.contains("Activity detail 39"), "{bottom}");
+
+    let details_wheel_up = MouseEvent {
+        kind: ScrollUp,
+        column: 100,
+        row: 10,
+        ..WHEEL_DOWN
+    };
+    while view.scroll_mouse(details_wheel_up) {
+        bottom = screen(&view, width, height);
+    }
+    assert_eq!(bottom, initial);
+
+    let before_list_wheel = screen(&view, width, height);
+    assert!(
+        view.scroll_mouse(WHEEL_DOWN),
+        "the task list should still scroll"
+    );
+    let after_list_wheel = screen(&view, width, height);
+    assert_ne!(after_list_wheel, before_list_wheel);
+    assert!(after_list_wheel.contains("Activity detail 00"));
+}
+
+#[tokio::test]
 async fn live_center_pages_full_task_rows_and_restores_the_first_heading() {
     let app = make_test_app().await;
     let ids = (100..130).map(ThreadId::from_u128).collect::<Vec<_>>();

@@ -151,6 +151,24 @@ impl AgentsOverviewView {
 
     pub(in crate::app) fn scroll_mouse(&self, event: MouseEvent) -> bool {
         let mut state = self.state();
+        if state.help_top.is_none()
+            && state.rename_target.is_none()
+            && let Some(rows) = crate::bottom_pane::wheel_rows_in(event, state.details_scroll_area)
+        {
+            if state.details_scroll_limit == 0 {
+                return false;
+            }
+            let step = state.details_scroll_area.height as isize;
+            let next = state
+                .details_scroll
+                .saturating_add_signed(isize::from(rows).clamp(-step, step))
+                .min(state.details_scroll_limit);
+            if next == state.details_scroll {
+                return false;
+            }
+            state.details_scroll = next;
+            return true;
+        }
         let Some(rows) = crate::bottom_pane::wheel_rows_in(event, state.scroll_area) else {
             return false;
         };
