@@ -928,12 +928,19 @@ impl App {
 
         // Draining the old receiver can queue history insertions and stream consolidation.
         // Park the transcript after those events and before the destination's reset and replay.
-        if self.side_retention_enabled(tui)
+        let panel_handoff = previous_thread_id.is_some_and(|old| {
+            self.conversation_panel_contains_thread(old)
+                && self.conversation_panel_contains_thread(thread_id)
+        });
+        let side_handoff = previous_thread_id
+            .and_then(|old| self.side_pair_key(old))
+            .is_some();
+        if (panel_handoff || (self.side_retention_enabled(tui) && side_handoff))
             && self.pending_thread_switch_resets == 0
             && let Some(old) = previous_thread_id
             && old != thread_id
-            && let Some(pair) = self.side_pair_key(old)
         {
+            let pair = self.side_pair_key(old).unwrap_or(thread_id);
             let conversation_width = self
                 .conversation_area(tui.terminal.last_known_screen_size.into())
                 .width;
@@ -1145,6 +1152,7 @@ impl App {
             self.discard_thread_local_state(id).await;
         }
         let voice_owner = self.voice_owner_thread_id();
+        let conversation_panel_threads = self.conversation_panel_thread_ids();
         let mut previous_pending = std::mem::take(&mut self.pending_app_server_requests);
         // Move retained tasks' approvals to background routing before clearing request bookkeeping.
         for (thread_id, requests) in &mut self.agents_overview.dispatched_requests {
@@ -1172,6 +1180,7 @@ impl App {
         self.thread_event_listener_tasks.retain(|id, task| {
             if Some(*id) == voice_owner
                 || self.side_threads.contains_key(id)
+                || conversation_panel_threads.contains(id)
                 || self.agents_overview.dispatched_requests.contains_key(id)
             {
                 true
@@ -1180,8 +1189,11 @@ impl App {
                 false
             }
         });
-        self.thread_event_channels
-            .retain(|id, _| Some(*id) == voice_owner || self.side_threads.contains_key(id));
+        self.thread_event_channels.retain(|id, _| {
+            Some(*id) == voice_owner
+                || self.side_threads.contains_key(id)
+                || conversation_panel_threads.contains(id)
+        });
         let displayed = self.current_displayed_thread_id();
         self.agents_overview
             .draft_cloud_environments
@@ -1190,7 +1202,8 @@ impl App {
             });
         // A retained side can still display its parent even after the parent channel is detached.
         self.side_companions.retain(|id, _| {
-            self.side_threads.contains_key(id)
+            conversation_panel_threads.contains(id)
+                || self.side_threads.contains_key(id)
                 || self
                     .side_threads
                     .values()

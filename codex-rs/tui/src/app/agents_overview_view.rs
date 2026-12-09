@@ -34,13 +34,13 @@ use crate::keymap::ListAction;
 use crate::keymap::ListKeymap;
 use crate::keymap::RuntimeKeymap;
 use crate::render::renderable::Renderable;
+use crate::task_lineage::TaskCreationOrigin;
 use crate::terminal_hyperlinks::HyperlinkLine;
 use crate::terminal_hyperlinks::mark_buffer_hyperlinks;
 use crate::terminal_hyperlinks::plain_hyperlink_lines;
 use crate::terminal_hyperlinks::remap_wrapped_line;
 use crate::terminal_hyperlinks::visible_lines;
 use crate::thread_label::ThreadLabelStyle;
-use crate::task_lineage::TaskCreationOrigin;
 use codex_app_server_protocol::SessionSource;
 use codex_app_server_protocol::Thread;
 use codex_app_server_protocol::ThreadActiveFlag;
@@ -888,6 +888,20 @@ impl AgentsOverviewView {
             return;
         }
         self.follow_keyboard_selection();
+        if !self.state().editing_metadata()
+            && key.kind == crossterm::event::KeyEventKind::Press
+            && key.code == KeyCode::Enter
+            && key.modifiers == KeyModifiers::CONTROL
+        {
+            if self.state().selection_offscreen {
+                on_reveal();
+            } else if let Some(row) = self.selected_row() {
+                self.app_event_tx.send(AppEvent::OpenThreadInPanel {
+                    thread_id: row.thread_id,
+                });
+            }
+            return;
+        }
         if self.rename_key(key) || self.command_center_key(key) {
             return;
         }

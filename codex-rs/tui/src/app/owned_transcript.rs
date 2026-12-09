@@ -320,20 +320,29 @@ impl App {
             .then(|| agents_overview_dock::layout(self, full_viewport))
             .flatten();
         if let Some(dock) = agents_dock.as_ref() {
-            for panel in dock.panels().iter().map(|placement| placement.panel.content) {
+            for panel in dock
+                .panels()
+                .iter()
+                .map(|placement| placement.panel.content)
+            {
                 match panel {
                     super::panel_layout::PanelContent::Session(thread_id)
-                        if !self.dynamic_panels.panel_session_views.contains_key(&thread_id)
+                        if !self
+                            .dynamic_panels
+                            .panel_session_views
+                            .contains_key(&thread_id)
                             && self.dynamic_panels.panel_session_loads.insert(thread_id) =>
                     {
-                        self.app_event_tx.send(crate::app_event::AppEvent::LoadPanelSession(thread_id));
+                        self.app_event_tx
+                            .send(crate::app_event::AppEvent::LoadPanelSession(thread_id));
                     }
                     super::panel_layout::PanelContent::Terminal(id)
                         if !self.dynamic_panels.panel_terminals.contains_key(&id)
                             && !self.dynamic_panels.panel_terminal_errors.contains_key(&id)
                             && self.dynamic_panels.pending_panel_terminals.insert(id) =>
                     {
-                        self.app_event_tx.send(crate::app_event::AppEvent::StartPanelTerminal(id));
+                        self.app_event_tx
+                            .send(crate::app_event::AppEvent::StartPanelTerminal(id));
                     }
                     _ => {}
                 }
@@ -875,7 +884,7 @@ impl App {
                 } else {
                     Vec::new()
                 };
-                self.paint_dynamic_panels(&dock, frame);
+                self.paint_dynamic_panels(&dock, frame, &frames);
                 dock.render_divider(frame.buffer, self, &left_junction_rows);
                 if !dock
                     .area(super::panel_layout::PanelId::CommandList)
@@ -1358,8 +1367,24 @@ impl App {
         &mut self,
         dock: &agents_overview_dock::AgentsOverviewDockLayout,
         frame: &mut Frame<'_>,
+        frames: &crate::tui::FrameRequester,
     ) {
-        for placement in dock.panels().iter().filter(|placement| placement.panel.id.is_dynamic()) {
+        let active_conversation = dock.active_conversation();
+        if matches!(
+            active_conversation,
+            super::panel_layout::PanelId::Session(_)
+        ) {
+            if let Some(thread_id) = self.agents_overview.main_panel_thread_id {
+                self.paint_session_companion_panel(
+                    dock.area(super::panel_layout::PanelId::Main),
+                    "Main conversation".to_string(),
+                    thread_id,
+                    frame,
+                    frames,
+                );
+            }
+        }
+        for placement in dock.panels() {
             if placement.area.is_empty() {
                 continue;
             }
@@ -1377,11 +1402,24 @@ impl App {
                     0,
                 ),
                 super::panel_layout::PanelContent::Session(thread_id) => {
+                    if active_conversation == placement.panel.id {
+                        continue;
+                    }
+                    if self.side_companions.contains_key(&thread_id) {
+                        self.paint_session_companion_panel(
+                            placement.area,
+                            placement.panel.id.label(),
+                            thread_id,
+                            frame,
+                            frames,
+                        );
+                        continue;
+                    }
                     let lines = self.dynamic_panels.panel_session_views.get(&thread_id).cloned().unwrap_or_else(|| vec![
                         if self.dynamic_panels.panel_session_loads.contains(&thread_id) {
-                            "Loading session history...".to_string()
+                            "Loading session...".to_string()
                         } else {
-                            "Session history is unavailable.".to_string()
+                            "Focus this panel to open the session.".to_string()
                         }
                     ]);
                     let scroll = self.dynamic_panels.panel_session_scroll.get(&thread_id).copied().unwrap_or(0);
@@ -1410,6 +1448,45 @@ impl App {
                 .collect::<Vec<_>>();
             ratatui::widgets::Paragraph::new(lines)
                 .scroll((scroll, 0))
+                .render(inner, frame.buffer);
+        }
+    }
+
+    fn paint_session_companion_panel(
+        &mut self,
+        area: Rect,
+        title: String,
+        thread_id: codex_protocol::ThreadId,
+        frame: &mut Frame<'_>,
+        frames: &crate::tui::FrameRequester,
+    ) {
+        if area.is_empty() {
+            return;
+        }
+        let style = ratatui::style::Style::default().fg(ratatui::style::Color::DarkGray);
+        let block = ratatui::widgets::Block::bordered()
+            .title(format!(" {title} "))
+            .border_style(style);
+        let inner = block.inner(area);
+        block.render(area, frame.buffer);
+        if let Some(companion) = self.side_companions.get_mut(&thread_id) {
+            let pane = super::side_pane::SidePaneLayout {
+                focused: Rect::default(),
+                passive_thread: thread_id,
+                passive: inner,
+                divider: area.right(),
+                tab_strip: Rect::default(),
+                custom: true,
+            };
+            pane.paint_companion(
+                companion,
+                frame,
+                self.local_settings.tui.collapse_turn_details,
+                frames,
+                /*watch_only*/ false,
+            );
+        } else {
+            ratatui::widgets::Paragraph::new("Session will be restored when focused.")
                 .render(inner, frame.buffer);
         }
     }
@@ -1477,30 +1554,87 @@ impl App {
             let viewport = tui.prepare_draw_size()?.into();
             if let Some(dock) = agents_overview_dock::layout(self, viewport)
                 && dock.custom
-                && let Some(placement) = dock.panels().iter().find(|placement| {
-                    placement.panel.id.is_dynamic()
-                        && placement.area.contains((mouse.column, mouse.row).into())
-                })
+                && let Some(placement) = dock
+                    .panels()
+                    .iter()
+                    .find(|placement| placement.area.contains((mouse.column, mouse.row).into()))
             {
                 let panel = placement.panel;
-                self.focus_panel(panel.id);
-                if let super::panel_layout::PanelContent::Session(thread_id) = panel.content {
-                    let scroll = self.dynamic_panels.panel_session_scroll.entry(thread_id).or_default();
-                    match mouse.kind {
-                        MouseEventKind::ScrollUp => *scroll = scroll.saturating_sub(3),
-                        MouseEventKind::ScrollDown => {
-                            let max = self
-                                .dynamic_panels.panel_session_views
-                                .get(&thread_id)
-                                .map_or(0, |lines| lines.len().saturating_sub(placement.area.height as usize))
-                                .min(usize::from(u16::MAX)) as u16;
-                            *scroll = scroll.saturating_add(3).min(max);
+                if panel.is_conversation() && panel.id != dock.active_conversation() {
+                    if mouse.kind == MouseEventKind::Down(MouseButton::Left) {
+                        self.app_event_tx
+                            .send(AppEvent::FocusConversationPanel { panel_id: panel.id });
+                        tui.frame_requester().schedule_frame();
+                        return Ok(true);
+                    }
+                    if let super::panel_layout::PanelContent::Session(thread_id) = panel.content {
+                        if self.side_companions.contains_key(&thread_id) {
+                            self.handle_passive_transcript_event(tui, thread_id, event);
+                        } else {
+                            let scroll = self
+                                .dynamic_panels
+                                .panel_session_scroll
+                                .entry(thread_id)
+                                .or_default();
+                            match mouse.kind {
+                                MouseEventKind::ScrollUp => *scroll = scroll.saturating_sub(3),
+                                MouseEventKind::ScrollDown => {
+                                    let max = self
+                                        .dynamic_panels
+                                        .panel_session_views
+                                        .get(&thread_id)
+                                        .map_or(0, |lines| {
+                                            lines
+                                                .len()
+                                                .saturating_sub(placement.area.height as usize)
+                                        })
+                                        .min(usize::from(u16::MAX))
+                                        as u16;
+                                    *scroll = scroll.saturating_add(3).min(max);
+                                }
+                                _ => {}
+                            }
                         }
-                        _ => {}
+                        tui.frame_requester().schedule_frame();
+                        return Ok(true);
+                    }
+                    if let super::panel_layout::PanelId::Main = panel.id
+                        && let Some(thread_id) = self.agents_overview.main_panel_thread_id
+                        && self.side_companions.contains_key(&thread_id)
+                    {
+                        self.handle_passive_transcript_event(tui, thread_id, event);
+                        tui.frame_requester().schedule_frame();
+                        return Ok(true);
                     }
                 }
-                tui.frame_requester().schedule_frame();
-                return Ok(true);
+                if panel.id.is_dynamic() && !panel.is_conversation() {
+                    self.focus_panel(panel.id);
+                    if let super::panel_layout::PanelContent::Session(thread_id) = panel.content {
+                        let scroll = self
+                            .dynamic_panels
+                            .panel_session_scroll
+                            .entry(thread_id)
+                            .or_default();
+                        match mouse.kind {
+                            MouseEventKind::ScrollUp => *scroll = scroll.saturating_sub(3),
+                            MouseEventKind::ScrollDown => {
+                                let max = self
+                                    .dynamic_panels
+                                    .panel_session_views
+                                    .get(&thread_id)
+                                    .map_or(0, |lines| {
+                                        lines.len().saturating_sub(placement.area.height as usize)
+                                    })
+                                    .min(usize::from(u16::MAX))
+                                    as u16;
+                                *scroll = scroll.saturating_add(3).min(max);
+                            }
+                            _ => {}
+                        }
+                    }
+                    tui.frame_requester().schedule_frame();
+                    return Ok(true);
+                }
             }
         }
         if self.is_panel_focused(crate::app::panel_layout::PanelId::AgentCommandCenter)

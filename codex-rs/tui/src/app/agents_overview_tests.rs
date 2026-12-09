@@ -27,7 +27,11 @@ async fn mikodex_task_hierarchy_flattens_nested_tasks_and_collapses_by_parent() 
     let sibling = ThreadId::from_u128(0x105);
     app.agents_overview
         .task_lineage
-        .record(child, root, crate::task_lineage::TaskCreationOrigin::UserCommand)
+        .record(
+            child,
+            root,
+            crate::task_lineage::TaskCreationOrigin::UserCommand,
+        )
         .expect("record child");
     app.agents_overview
         .task_lineage
@@ -67,7 +71,10 @@ async fn mikodex_task_hierarchy_flattens_nested_tasks_and_collapses_by_parent() 
         Some(root),
     );
     assert_eq!(
-        view.rows.iter().map(|row| row.thread_id).collect::<Vec<_>>(),
+        view.rows
+            .iter()
+            .map(|row| row.thread_id)
+            .collect::<Vec<_>>(),
         vec![root, child, grandchild, sibling, orphan]
     );
     assert_eq!(view.rows[1].tree_prefix, "├─ ");
@@ -862,6 +869,53 @@ async fn overview_right_opens_current_or_highlighted_task() {
         matches!(rx.try_recv(), Ok(AppEvent::SelectAgentsOverviewThread { thread_id }) if thread_id == other)
     );
     assert!(!app.chat_widget.no_modal_or_popup_active());
+}
+
+#[tokio::test]
+async fn mikodex_acc_ctrl_enter_opens_selected_session_in_panel() {
+    let mut app = make_test_app().await;
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    app.app_event_tx = AppEventSender::new(tx);
+    let thread_id = ThreadId::new();
+    let mut view = app.agents_overview_view(
+        vec![overview_thread(
+            thread_id,
+            None,
+            "Panel task",
+            ThreadStatus::Idle,
+        )],
+        Some(thread_id),
+    );
+
+    view.handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::CONTROL));
+
+    assert!(matches!(
+        rx.try_recv(),
+        Ok(AppEvent::OpenThreadInPanel { thread_id: opened }) if opened == thread_id
+    ));
+}
+
+#[tokio::test]
+async fn mikodex_acc_ctrl_enter_does_not_open_panel_while_renaming() {
+    let mut app = make_test_app().await;
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    app.app_event_tx = AppEventSender::new(tx);
+    let thread_id = ThreadId::new();
+    let mut view = app.agents_overview_view(
+        vec![overview_thread(
+            thread_id,
+            None,
+            "Panel task",
+            ThreadStatus::Idle,
+        )],
+        Some(thread_id),
+    );
+    view.handle_key_event(KeyEvent::new(KeyCode::Char('r'), KeyModifiers::NONE));
+    view.handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::CONTROL));
+
+    while let Ok(event) = rx.try_recv() {
+        assert!(!matches!(event, AppEvent::OpenThreadInPanel { .. }));
+    }
 }
 
 #[tokio::test]
@@ -4350,22 +4404,28 @@ fn mikodex_fresh_session_lists_existing_indexed_task() -> Result<()> {
                     let mut app = make_test_app().await;
                     trust_fixture_folders(&mut app);
                     let config = app.config.clone();
-                    let id = ThreadId::from_string(&app_test_support::create_fake_rollout_with_source(
-                        &config.codex_home,
-                        "2025-01-01T12-00-00",
-                        "2025-01-01T12:00:00Z",
-                        "Earlier Mikodex task",
-                        Some(&config.model_provider_id),
-                        /*git_info*/ None,
-                        codex_protocol::protocol::SessionSource::Cli,
-                    ).expect("write existing task rollout"))?;
-                    let mut server = Box::pin(crate::start_embedded_app_server_for_picker(&config)).await?;
-                    server.resume_thread(
-                        &app.local_settings,
-                        config.clone(),
-                        id,
-                        crate::app_server_session::ResumeModelSettings::PreserveExistingThread,
-                    ).await?;
+                    let id = ThreadId::from_string(
+                        &app_test_support::create_fake_rollout_with_source(
+                            &config.codex_home,
+                            "2025-01-01T12-00-00",
+                            "2025-01-01T12:00:00Z",
+                            "Earlier Mikodex task",
+                            Some(&config.model_provider_id),
+                            /*git_info*/ None,
+                            codex_protocol::protocol::SessionSource::Cli,
+                        )
+                        .expect("write existing task rollout"),
+                    )?;
+                    let mut server =
+                        Box::pin(crate::start_embedded_app_server_for_picker(&config)).await?;
+                    server
+                        .resume_thread(
+                            &app.local_settings,
+                            config.clone(),
+                            id,
+                            crate::app_server_session::ResumeModelSettings::PreserveExistingThread,
+                        )
+                        .await?;
                     let fresh = server.start_thread(&config).await?.session.thread_id;
                     app.primary_thread_id = Some(fresh);
                     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();

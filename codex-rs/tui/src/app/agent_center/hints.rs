@@ -93,6 +93,10 @@ impl AgentsOverviewView {
         navigate
             .entries
             .push(Shortcut::new(key_hint::ctrl(KeyCode::Char('c')), "Quit"));
+        navigate.entries.push(Shortcut::new(
+            key_hint::ctrl(KeyCode::Enter),
+            "Open in panel",
+        ));
         let mut tasks = Group {
             title: "Tasks",
             entries: Vec::new(),

@@ -27,9 +27,9 @@ use super::*;
 use crate::app_event::AgentsOverviewThreadRefresh;
 use crate::backend_id::BackendId;
 use crate::bottom_pane::BottomPaneView;
-use crate::chatwidget::ReadOnlyThread;
 use crate::bottom_pane::SelectionItem;
 use crate::bottom_pane::SelectionViewParams;
+use crate::chatwidget::ReadOnlyThread;
 use crate::chatwidget::ThreadInputStateRestoreMode;
 use crate::local_settings::LocalSettings;
 use crate::session_start::is_archived_session_error;
@@ -168,6 +168,8 @@ pub(super) struct AgentsOverviewState {
     pub(super) sidebar_view: Option<AgentsOverviewView>,
     /// Focus for dock panels; conversation focus follows the active session.
     pub(super) panel_focus: super::panel_layout::PanelFocus,
+    /// Thread kept in the main conversation slot while additional session panels are open.
+    pub(super) main_panel_thread_id: Option<ThreadId>,
     /// First slash-command entry shown by the right reference rail.
     pub(super) command_reference_scroll: usize,
     /// One-shot successor selected before a removal invalidates the displayed rows.
@@ -197,7 +199,6 @@ impl AgentsOverviewState {
                 .get(&owner)
                 .is_some_and(AgentsOverviewDiscovery::has_cloud_refresh_pending)
     }
-
 
     pub(super) fn cancel_details_divider_drag(&mut self) {
         self.details_divider_drag = None;
@@ -258,8 +259,7 @@ impl App {
                 return false;
             }
             match mouse.kind {
-                MouseEventKind::Drag(MouseButton::Left)
-                | MouseEventKind::Up(MouseButton::Left) => {
+                MouseEventKind::Drag(MouseButton::Left) | MouseEventKind::Up(MouseButton::Left) => {
                     let area_height = self
                         .agents_overview
                         .view_state
@@ -292,7 +292,10 @@ impl App {
             }
         }
 
-        if matches!(mouse.kind, MouseEventKind::ScrollUp | MouseEventKind::ScrollDown) {
+        if matches!(
+            mouse.kind,
+            MouseEventKind::ScrollUp | MouseEventKind::ScrollDown
+        ) {
             let point = (mouse.column, mouse.row).into();
             let workspace_contains = self.agents_overview.workspace.is_open()
                 && self
@@ -986,7 +989,11 @@ impl App {
             let Ok(root_thread_id) = ThreadId::from_string(&root.id) else {
                 continue;
             };
-            if self.agents_overview.hidden_threads.contains(&root_thread_id) {
+            if self
+                .agents_overview
+                .hidden_threads
+                .contains(&root_thread_id)
+            {
                 continue;
             }
             let mut flattened = Vec::new();

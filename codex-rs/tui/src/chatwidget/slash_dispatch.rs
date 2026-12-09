@@ -239,9 +239,10 @@ impl ChatWidget {
             return;
         }
         if action.eq_ignore_ascii_case("reset") && value.is_empty() {
-            self.app_event_tx.send(AppEvent::UpdateTuiPreference(
-                TuiPreference::PanelLayout(String::new()),
-            ));
+            self.app_event_tx
+                .send(AppEvent::UpdateTuiPreference(TuiPreference::PanelLayout(
+                    String::new(),
+                )));
             return;
         }
         if action.eq_ignore_ascii_case("add") {
@@ -265,10 +266,13 @@ impl ChatWidget {
                                 .map(crate::app::panel_layout::NewPanelKind::Session)
                         })
                     }
-                },
+                }
                 _ => None,
             };
-            if let Some(panel) = panel {
+            if let Some(crate::app::panel_layout::NewPanelKind::Session(thread_id)) = panel {
+                self.app_event_tx
+                    .send(AppEvent::OpenThreadInPanel { thread_id });
+            } else if let Some(panel) = panel {
                 match crate::app::panel_layout::append_panel(
                     self.local_settings.tui.sidebar.layout.as_deref(),
                     panel,
@@ -783,8 +787,16 @@ impl ChatWidget {
             }
             SlashCommand::Layout => self.dispatch_panel_layout_command(""),
             SlashCommand::Sidebar => {
-                let agent_center = if self.local_settings.tui.sidebar.agent_command_center { "on" } else { "off" };
-                let command_list = if self.local_settings.tui.sidebar.command_list { "on" } else { "off" };
+                let agent_center = if self.local_settings.tui.sidebar.agent_command_center {
+                    "on"
+                } else {
+                    "off"
+                };
+                let command_list = if self.local_settings.tui.sidebar.command_list {
+                    "on"
+                } else {
+                    "off"
+                };
                 self.add_info_message(
                     format!("Agent Command Center sidebar: {agent_center}; command list sidebar: {command_list}. Use /sidebar agent-command-center|acc on|off or /sidebar command-list|cl on|off."),
                     /*hint*/ None,
@@ -1488,10 +1500,9 @@ impl ChatWidget {
                 let action = parts.next().map(str::to_ascii_lowercase);
                 let valid = parts.next().is_none();
                 let preference = match target.as_str() {
-                    "agent-command-center" | "acc" => Some((
-                        true,
-                        self.local_settings.tui.sidebar.agent_command_center,
-                    )),
+                    "agent-command-center" | "acc" => {
+                        Some((true, self.local_settings.tui.sidebar.agent_command_center))
+                    }
                     "command-list" | "cl" => {
                         Some((false, self.local_settings.tui.sidebar.command_list))
                     }

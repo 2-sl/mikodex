@@ -10,6 +10,8 @@ use ratatui::style::{Color, Style};
 use ratatui::widgets::{Block, Paragraph, Widget};
 use std::collections::HashMap;
 use std::ffi::OsString;
+#[cfg(windows)]
+use std::path::PathBuf;
 
 pub(super) struct PanelTerminal {
     session: ProcessHandle,
@@ -37,9 +39,10 @@ impl PanelTerminal {
     }
 
     pub(super) fn render(&mut self, id: u64, area: Rect, frame: &mut Frame<'_>, focused: bool) {
-        let title = self
-            .exit_code
-            .map_or_else(|| format!(" Terminal {id} "), |code| format!(" Terminal {id} ? exited {code} "));
+        let title = self.exit_code.map_or_else(
+            || format!(" Terminal {id} "),
+            |code| format!(" Terminal {id} ? exited {code} "),
+        );
         let style = if focused {
             Style::default().fg(Color::Cyan)
         } else {
@@ -66,8 +69,14 @@ impl PanelTerminal {
         if focused {
             let (row, column) = self.parser.screen().cursor_position();
             frame.set_cursor_position((
-                inner.x.saturating_add(column).min(inner.right().saturating_sub(1)),
-                inner.y.saturating_add(row).min(inner.bottom().saturating_sub(1)),
+                inner
+                    .x
+                    .saturating_add(column)
+                    .min(inner.right().saturating_sub(1)),
+                inner
+                    .y
+                    .saturating_add(row)
+                    .min(inner.bottom().saturating_sub(1)),
             ));
         }
     }
@@ -103,12 +112,24 @@ impl App {
                 _ => None,
             })
             .collect::<std::collections::HashSet<_>>();
-        self.dynamic_panels.panel_terminals.retain(|id, _| terminals.contains(id));
-        self.dynamic_panels.pending_panel_terminals.retain(|id| terminals.contains(id));
-        self.dynamic_panels.panel_terminal_errors.retain(|id, _| terminals.contains(id));
-        self.dynamic_panels.panel_session_views.retain(|id, _| sessions.contains(id));
-        self.dynamic_panels.panel_session_loads.retain(|id| sessions.contains(id));
-        self.dynamic_panels.panel_session_scroll.retain(|id, _| sessions.contains(id));
+        self.dynamic_panels
+            .panel_terminals
+            .retain(|id, _| terminals.contains(id));
+        self.dynamic_panels
+            .pending_panel_terminals
+            .retain(|id| terminals.contains(id));
+        self.dynamic_panels
+            .panel_terminal_errors
+            .retain(|id, _| terminals.contains(id));
+        self.dynamic_panels
+            .panel_session_views
+            .retain(|id, _| sessions.contains(id));
+        self.dynamic_panels
+            .panel_session_loads
+            .retain(|id| sessions.contains(id));
+        self.dynamic_panels
+            .panel_session_scroll
+            .retain(|id, _| sessions.contains(id));
     }
 
     pub(super) async fn start_panel_terminal(&mut self, id: u64, tui: &mut Tui) {
@@ -140,7 +161,9 @@ impl App {
         let spawned = match spawned {
             Ok(spawned) => spawned,
             Err(error) => {
-                self.dynamic_panels.panel_terminal_errors.insert(id, error.to_string());
+                self.dynamic_panels
+                    .panel_terminal_errors
+                    .insert(id, error.to_string());
                 tui.frame_requester().schedule_frame();
                 return;
             }
@@ -169,7 +192,9 @@ impl App {
                 exit_events.send(AppEvent::PanelTerminalExited { id, code });
             }
         });
-        self.dynamic_panels.panel_terminals.insert(id, PanelTerminal::new(session));
+        self.dynamic_panels
+            .panel_terminals
+            .insert(id, PanelTerminal::new(session));
         tui.frame_requester().schedule_frame();
     }
 
@@ -178,9 +203,13 @@ impl App {
             return false;
         };
         match event {
-            TuiEvent::Key(key) if matches!(key.kind, KeyEventKind::Press | KeyEventKind::Repeat) => {
+            TuiEvent::Key(key)
+                if matches!(key.kind, KeyEventKind::Press | KeyEventKind::Repeat) =>
+            {
                 if key.code == KeyCode::Tab
-                    && key.modifiers.contains(KeyModifiers::CONTROL | KeyModifiers::SHIFT)
+                    && key
+                        .modifiers
+                        .contains(KeyModifiers::CONTROL | KeyModifiers::SHIFT)
                 {
                     self.focus_panel(PanelId::Main);
                     tui.frame_requester().schedule_frame();
@@ -208,12 +237,70 @@ impl App {
 fn shell_command() -> (OsString, Vec<String>) {
     #[cfg(windows)]
     {
-        (OsString::from("powershell.exe"), vec!["-NoLogo".to_string()])
+        let system_roots = ["SystemRoot", "WINDIR"]
+            .into_iter()
+            .filter_map(std::env::var_os)
+            .collect::<Vec<_>>();
+        (
+            powershell_program_from_system_roots(system_roots),
+            vec!["-NoLogo".to_string()],
+        )
     }
     #[cfg(not(windows))]
     {
         let shell = std::env::var_os("SHELL").unwrap_or_else(|| OsString::from("/bin/sh"));
         (shell, vec!["-i".to_string()])
+    }
+}
+
+#[cfg(windows)]
+fn powershell_program_from_system_roots(roots: impl IntoIterator<Item = OsString>) -> OsString {
+    roots
+        .into_iter()
+        .map(|root| {
+            PathBuf::from(root)
+                .join("System32")
+                .join("WindowsPowerShell")
+                .join("v1.0")
+                .join("powershell.exe")
+        })
+        .find(|candidate| candidate.is_file())
+        .unwrap_or_else(|| PathBuf::from("powershell.exe"))
+        .into_os_string()
+}
+
+#[cfg(all(test, windows))]
+mod powershell_tests {
+    use super::powershell_program_from_system_roots;
+    use std::ffi::OsString;
+
+    #[test]
+    fn mikodex_panel_terminal_resolves_powershell_from_system_root() {
+        let root = tempfile::tempdir().expect("create temporary system root");
+        let expected = root
+            .path()
+            .join("System32")
+            .join("WindowsPowerShell")
+            .join("v1.0")
+            .join("powershell.exe");
+        std::fs::create_dir_all(expected.parent().expect("PowerShell parent"))
+            .expect("create PowerShell directory");
+        std::fs::write(&expected, b"").expect("create PowerShell executable marker");
+
+        let program =
+            powershell_program_from_system_roots([root.path().as_os_str().to_os_string()]);
+
+        assert_eq!(program, expected.into_os_string());
+    }
+
+    #[test]
+    fn mikodex_panel_terminal_falls_back_when_powershell_is_not_in_system_root() {
+        let root = tempfile::tempdir().expect("create temporary system root");
+
+        let program =
+            powershell_program_from_system_roots([root.path().as_os_str().to_os_string()]);
+
+        assert_eq!(program, OsString::from("powershell.exe"));
     }
 }
 

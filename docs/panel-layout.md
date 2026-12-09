@@ -10,7 +10,7 @@ The default remains the existing layout: Agent Command Center on the left, conve
 - `/layout edit` opens the visual layout editor.
 - `/layout add empty` adds an empty panel.
 - `/layout add terminal` adds an interactive shell panel.
-- `/layout add session <thread-id>` adds a read-only snapshot of a saved session.
+- `/layout add session <thread-id>` adds an interactive session panel.
 - `/layout set <expression>` validates, saves, and applies a layout immediately.
 - `/layout reset` returns to the default layout.
 
@@ -26,7 +26,7 @@ Use `columns(...)` for a horizontal split and `rows(...)` for a vertical split. 
 - `agent-command-center` (`acc`)
 - `command-list` (`cl`)
 - `side-session` (`side`)
-- `session-<thread-id>` for a read-only session snapshot
+- `session-<thread-id>` for an interactive session
 - `empty-<id>` for an empty panel
 - `terminal-<id>` for a shell terminal
 
@@ -58,7 +58,7 @@ The solver honors panel minimum sizes when the terminal has room and keeps the c
 
 One resolved tree supplies panel rectangles to the renderers, mouse hit testing, and keyboard focus. Separators use Unicode box drawing and join where horizontal and vertical splits cross. Panels keep their own state while the focused panel receives input.
 
-A session panel loads a read-only transcript snapshot from the selected thread and can be scrolled with the mouse wheel. Mikodex has one live chat composer, so a session viewer does not send prompts to that thread. The main conversation remains the editable chat.
+A session panel is an interactive conversation tied to its thread. Click it to focus the session; typing and composer actions then target that thread. Other sessions continue running and receive transcript updates while unfocused. Each session restores its own draft and scroll position when focused.
 
 A terminal panel starts the platform's interactive shell in the current working directory. It uses a PTY, accepts regular keyboard input and paste, and resizes with its panel. Click another panel to move focus; press `Ctrl+Shift+Tab` in the terminal to return focus to the main conversation. Removing a terminal panel stops its shell process.
 
@@ -72,10 +72,10 @@ The layout is a rectangular split tree. It does not support one panel spanning s
 
 ## Panel abstraction design and implementation
 
-`PanelId` identifies a built-in panel or a dynamic instance. Dynamic identities encode either a thread ID, an empty-panel number, or a terminal number. `PanelContent` selects the active conversation, paired side conversation, Agent Command Center, command list, session snapshot, empty placeholder, or terminal runtime. A resolved layout contains a list of `(PanelId, Rect)` placements and separators; geometry is not stored in fixed fields for each panel.
+`PanelId` identifies a built-in panel or a dynamic instance. Dynamic identities encode either a thread ID, an empty-panel number, or a terminal number. `PanelContent` selects the active conversation, paired side conversation, Agent Command Center, command list, interactive session, empty placeholder, or terminal runtime. A resolved layout contains a list of `(PanelId, Rect)` placements and separators; geometry is not stored in fixed fields for each panel.
 
 Rendering, hit testing, resizing, and focus resolve through panel IDs and then delegate to the matching content handler. The existing main and paired side conversation paths retain their original ownership and task relationships. A session viewer reads a thread snapshot and does not create or change parent-child metadata. Each PTY terminal owns a process handle, screen parser, input route, and panel-sized viewport; the process is dropped when its panel is removed or the app exits.
 
 The `v1:` expression format, default layout, sidebar toggles, side-session pairing, editor workflow, and existing built-in panel behaviors remain compatible. Mikodex TUI regression tests cover dynamic ID round trips and layout creation alongside the existing panel tests.
 
-Multiple session snapshots can be shown at once, but only the main chat is writable. Floating panels, spanning panels, and separate editable composers per session are not part of this implementation.
+Session panels are conversations, not read-only snapshots. Keyboard focus routes input to one session at a time; unfocused sessions keep running and updating. See [interactive session panels](interactive-session-panels.md) for ACC opening, state ownership, lifecycle, and regression requirements. Floating panels and panels spanning separated regions remain outside the current rectangular split-tree model.

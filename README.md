@@ -170,6 +170,18 @@ recorded in %LOCALAPPDATA%\Mikodex\update.log; if synchronization fails, retry
 with mikodex app-server daemon update --from-cli --yes. This updater currently
 supports the canonical Windows x64 package layout.
 
+## Interactive session panels
+
+In the Agent Command Center, select a task and press Ctrl+Enter to open its
+conversation in a new panel while keeping the current main conversation.
+Enter continues to switch the main conversation to that task. If the task is
+already open in a panel, Ctrl+Enter focuses that panel instead.
+
+You can also run `/layout add session <thread-id>` to open a specific session
+in a panel. Click a conversation panel to focus it; typing and composer actions
+go to the focused session. Other sessions keep running and their updates remain
+visible. The panel layout saves the session identity for later restoration.
+
 ## Resizing the sidebars
 
 Drag a vertical divider to resize the Agent Command Center or command reference

@@ -51,7 +51,10 @@ impl PanelId {
             Self::AgentCommandCenter => "Agent Command Center".to_string(),
             Self::CommandList => "Command list".to_string(),
             Self::SideSession => "Side session".to_string(),
-            Self::Session(thread_id) => format!("Session {}", thread_id.to_string().chars().take(8).collect::<String>()),
+            Self::Session(thread_id) => format!(
+                "Session {}",
+                thread_id.to_string().chars().take(8).collect::<String>()
+            ),
             Self::Empty(id) => format!("Empty panel {id}"),
             Self::Terminal(id) => format!("Terminal {id}"),
         }
@@ -103,7 +106,9 @@ impl PanelInstance {
     pub(crate) fn is_conversation(self) -> bool {
         matches!(
             self.content,
-            PanelContent::ActiveConversation | PanelContent::PairedSideConversation
+            PanelContent::ActiveConversation
+                | PanelContent::PairedSideConversation
+                | PanelContent::Session(_)
         )
     }
 }
@@ -119,7 +124,10 @@ impl PanelFocus {
     }
 
     fn focus(&mut self, panel: PanelId) {
-        self.focused = (!panel.instance().is_conversation()).then_some(panel);
+        self.focused = match panel {
+            PanelId::Main | PanelId::SideSession => None,
+            _ => Some(panel),
+        };
     }
 
     fn clear(&mut self, panel: PanelId) {
@@ -161,7 +169,10 @@ impl PanelRegistry {
         if show_side_session {
             instances.push(PanelId::SideSession.instance());
         }
-        for panel in panels_in_tree(tree).into_iter().filter(|panel| panel.is_dynamic()) {
+        for panel in panels_in_tree(tree)
+            .into_iter()
+            .filter(|panel| panel.is_dynamic())
+        {
             instances.push(panel.instance());
         }
         Self { instances }
@@ -617,7 +628,9 @@ impl Parser<'_> {
                 ThreadId::from_string(value)
                     .map(PanelId::Session)
                     .map(Node::Pane)
-                    .map_err(|_| format!("Invalid session panel id '{name}'. Use session-<thread-id>"))
+                    .map_err(|_| {
+                        format!("Invalid session panel id '{name}'. Use session-<thread-id>")
+                    })
             }
             _ if normalized.starts_with("empty-") => parse_dynamic_id(&name, "empty-")
                 .map(PanelId::Empty)
@@ -700,7 +713,9 @@ fn parse_dynamic_id(name: &str, prefix: &str) -> Result<u64, String> {
         .parse::<u64>()
         .ok()
         .filter(|id| *id > 0)
-        .ok_or_else(|| format!("Invalid panel id '{name}'. The numeric id must be greater than zero."))
+        .ok_or_else(|| {
+            format!("Invalid panel id '{name}'. The numeric id must be greater than zero.")
+        })
 }
 
 fn collect_panels(
@@ -1125,16 +1140,26 @@ pub(crate) fn append_panel(expression: Option<&str>, kind: NewPanelKind) -> Resu
     }
     let panel = match kind {
         NewPanelKind::Empty => PanelId::Empty(
-            existing.iter().filter_map(|panel| match panel {
-                PanelId::Empty(id) => Some(*id),
-                _ => None,
-            }).max().unwrap_or(0).saturating_add(1),
+            existing
+                .iter()
+                .filter_map(|panel| match panel {
+                    PanelId::Empty(id) => Some(*id),
+                    _ => None,
+                })
+                .max()
+                .unwrap_or(0)
+                .saturating_add(1),
         ),
         NewPanelKind::Terminal => PanelId::Terminal(
-            existing.iter().filter_map(|panel| match panel {
-                PanelId::Terminal(id) => Some(*id),
-                _ => None,
-            }).max().unwrap_or(0).saturating_add(1),
+            existing
+                .iter()
+                .filter_map(|panel| match panel {
+                    PanelId::Terminal(id) => Some(*id),
+                    _ => None,
+                })
+                .max()
+                .unwrap_or(0)
+                .saturating_add(1),
         ),
         NewPanelKind::Session(thread_id) => {
             if existing.contains(&PanelId::Session(thread_id)) {
@@ -1146,8 +1171,14 @@ pub(crate) fn append_panel(expression: Option<&str>, kind: NewPanelKind) -> Resu
     tree = Node::Split {
         axis: Axis::Columns,
         children: vec![
-            WeightedNode { weight: 1, node: tree },
-            WeightedNode { weight: 1, node: Node::Pane(panel) },
+            WeightedNode {
+                weight: 1,
+                node: tree,
+            },
+            WeightedNode {
+                weight: 1,
+                node: Node::Pane(panel),
+            },
         ],
     };
     normalize(&format_node(&tree))
@@ -1590,7 +1621,10 @@ impl PanelLayoutEditor {
                 panels.push(panel);
             }
         }
-        let index = panels.iter().position(|panel| *panel == self.selected).unwrap_or(0);
+        let index = panels
+            .iter()
+            .position(|panel| *panel == self.selected)
+            .unwrap_or(0);
         self.selected = panels[if forward {
             (index + 1) % panels.len()
         } else {
@@ -1600,10 +1634,7 @@ impl PanelLayoutEditor {
 
     fn move_selected(&mut self, placement: DropPlacement) {
         if !contains_panel(&self.tree, self.selected) {
-            if let Some(target) = panels_in_tree(&self.tree)
-                .into_iter()
-                .next()
-            {
+            if let Some(target) = panels_in_tree(&self.tree).into_iter().next() {
                 place_panel(&mut self.tree, self.selected, target, placement);
             }
             return;
@@ -2260,22 +2291,29 @@ mod mikodex_panel_layout_tests {
 
     #[test]
     fn mikodex_dynamic_panel_ids_round_trip_and_resolve() {
-        let thread_id = ThreadId::from_string("00000000-0000-0000-0000-000000000501")
-            .expect("valid thread id");
+        let thread_id =
+            ThreadId::from_string("00000000-0000-0000-0000-000000000501").expect("valid thread id");
         let expression = format!("rows(main,session-{thread_id},empty-3,terminal-2)");
         let normalized = normalize(&expression).expect("dynamic panel names normalize");
         assert_eq!(normalized, format!("v1:{expression}"));
-        let resolved = resolve(
-            &normalized,
-            Rect::new(0, 0, 120, 40),
-            false,
-            false,
-            false,
-        )
-        .expect("dynamic panels resolve");
+        let resolved = resolve(&normalized, Rect::new(0, 0, 120, 40), false, false, false)
+            .expect("dynamic panels resolve");
         assert!(resolved.has_panel(PanelId::Session(thread_id)));
         assert!(resolved.has_panel(PanelId::Empty(3)));
         assert!(resolved.has_panel(PanelId::Terminal(2)));
+    }
+
+    #[test]
+    fn mikodex_session_panel_is_interactive_and_focusable() {
+        let thread_id = ThreadId::from_u128(0x510);
+        let panel = PanelId::Session(thread_id);
+        assert!(panel.instance().is_conversation());
+
+        let mut focus = PanelFocus::default();
+        focus.focus(panel);
+        assert_eq!(focus.focused_panel(PanelId::Main), panel);
+        focus.focus(PanelId::Main);
+        assert_eq!(focus.focused_panel(PanelId::Main), PanelId::Main);
     }
 
     #[test]
@@ -2283,8 +2321,8 @@ mod mikodex_panel_layout_tests {
         let expression = append_panel(Some("columns(main,command-list)"), NewPanelKind::Empty)
             .expect("append empty panel");
         assert!(expression.contains("empty-1"));
-        let expression = append_panel(Some(&expression), NewPanelKind::Terminal)
-            .expect("append terminal panel");
+        let expression =
+            append_panel(Some(&expression), NewPanelKind::Terminal).expect("append terminal panel");
         assert!(expression.contains("terminal-1"));
     }
 

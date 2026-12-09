@@ -240,6 +240,12 @@ pub(super) fn custom_pair_layout(
     app: &App,
     dock: &super::agents_overview_dock::AgentsOverviewDockLayout,
 ) -> Option<SidePaneLayout> {
+    if matches!(
+        dock.active_conversation(),
+        super::panel_layout::PanelId::Session(_)
+    ) {
+        return None;
+    }
     if dock.area(super::panel_layout::PanelId::Main).is_empty()
         || dock
             .area(super::panel_layout::PanelId::SideSession)

@@ -93,6 +93,10 @@ impl AgentsOverviewDockLayout {
             .map_or_else(Rect::default, |placement| placement.area)
     }
 
+    pub(super) fn active_conversation(&self) -> PanelId {
+        self.active_conversation
+    }
+
     pub(super) fn separators(&self) -> &[Separator] {
         &self.panels.separators
     }
@@ -175,17 +179,26 @@ pub(super) fn layout(app: &App, viewport: Rect) -> Option<AgentsOverviewDockLayo
             super::side_pane::side_session_available(app),
         )
     {
+        let focused_conversation = resolved
+            .panels
+            .iter()
+            .find(|placement| placement.panel.id == app.focused_panel_id())
+            .filter(|placement| placement.panel.is_conversation())
+            .map(|placement| placement.panel.id);
         let side_is_active = resolved.has_panel(PanelId::SideSession)
             && super::side_pane::side_session_is_active(app);
-        let active_conversation = if side_is_active {
+        let active_conversation = focused_conversation.unwrap_or(if side_is_active {
             PanelId::SideSession
         } else {
             PanelId::Main
-        };
+        });
         let has_custom_panel = resolved.has_panel(PanelId::AgentCommandCenter)
             || resolved.has_panel(PanelId::CommandList)
             || resolved.has_panel(PanelId::SideSession)
-            || resolved.panels.iter().any(|placement| placement.panel.id.is_dynamic());
+            || resolved
+                .panels
+                .iter()
+                .any(|placement| placement.panel.id.is_dynamic());
         if !has_custom_panel {
             return None;
         }

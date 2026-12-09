@@ -1237,6 +1237,7 @@ impl App {
                 if self.side_threads.contains_key(&pair)
                     || self.sidebars.get(&self.primary_thread_id)
                         .is_some_and(|pane| pane.agents.detail == Some(pair))
+                    || self.conversation_panel_contains_thread(pair)
                 {
                     self.transcript_view.sync_history_tail(&self.transcript_cells);
                     let mut answer = None;
@@ -3677,9 +3678,24 @@ impl App {
             AppEvent::OpenThreadLink { thread_id } => {
                 return Box::pin(thread_links::open_thread_link(self, tui, app_server, thread_id)).await;
             }
+            AppEvent::OpenThreadInPanel { thread_id } => {
+                return Box::pin(self.open_thread_in_panel(tui, app_server, thread_id)).await;
+            }
+            AppEvent::FocusConversationPanel { panel_id } => {
+                return Box::pin(self.focus_conversation_panel(tui, app_server, panel_id)).await;
+            }
             AppEvent::SelectAgentsOverviewThread { thread_id }
                 if self.agents_overview.pending_archives.contains_key(&thread_id) => {}
+            AppEvent::SelectAgentsOverviewThread { thread_id }
+                if self.has_session_panel(thread_id) => {
+                return Box::pin(self.focus_conversation_panel(
+                    tui,
+                    app_server,
+                    crate::app::panel_layout::PanelId::Session(thread_id),
+                )).await;
+            }
             AppEvent::SelectAgentsOverviewThread { thread_id } => {
+                self.agents_overview.main_panel_thread_id = Some(thread_id);
                 self.clear_focused_panel();
                 match self
                     .select_agents_overview_thread(tui, app_server, thread_id)

@@ -404,9 +404,15 @@ pub(crate) enum AppEvent {
     /// Start a PTY-backed interactive shell for a terminal panel.
     StartPanelTerminal(u64),
     /// Deliver output bytes from a terminal panel's PTY.
-    PanelTerminalOutput { id: u64, bytes: Vec<u8> },
+    PanelTerminalOutput {
+        id: u64,
+        bytes: Vec<u8>,
+    },
     /// Record a terminal panel process exit.
-    PanelTerminalExited { id: u64, code: i32 },
+    PanelTerminalExited {
+        id: u64,
+        code: i32,
+    },
     ShowMoreAgentsOverview,
     SearchAgentsOverview(Uuid, usize),
     AgentsOverviewSearchPage {
@@ -448,6 +454,14 @@ pub(crate) enum AppEvent {
     },
     SelectAgentsOverviewThread {
         thread_id: ThreadId,
+    },
+    /// Open the selected ACC session in its own interactive conversation panel.
+    OpenThreadInPanel {
+        thread_id: ThreadId,
+    },
+    /// Focus a conversation panel and activate its session for input.
+    FocusConversationPanel {
+        panel_id: crate::app::panel_layout::PanelId,
     },
     /// Refresh the resumed task's agent list after its transcript replay reaches the screen.
     BackfillResumedSubagents {
