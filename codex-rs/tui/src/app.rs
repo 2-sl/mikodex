@@ -203,7 +203,6 @@ mod agent_picker;
 mod agent_status_feed;
 #[cfg(any(unix, windows))]
 mod agents_overview;
-pub(crate) mod panel_layout;
 mod agents_overview_actions;
 mod agents_overview_details;
 pub(crate) mod agents_overview_discovery;
@@ -212,6 +211,8 @@ mod agents_overview_threads;
 mod agents_overview_usage;
 mod agents_overview_view;
 mod command_reference;
+pub(crate) mod panel_layout;
+mod panel_terminals;
 pub(crate) use agents_overview::AGENTS_OVERVIEW_VIEW_ID;
 mod activity_groups;
 mod app_server_event_targets;
@@ -280,8 +281,8 @@ mod right_click_paste;
 mod status_line_settings;
 mod statusline_picker;
 pub(crate) use right_click_paste::PasteEnvironment;
-mod panel_separators;
 mod pane_motion;
+mod panel_separators;
 mod safety_buffering;
 mod safety_recourse;
 mod server_version_notice;
@@ -570,6 +571,17 @@ struct InitialHistoryReplayBuffer {
     was_truncated: bool,
 }
 
+#[derive(Default)]
+struct DynamicPanelsState {
+    /// Read-only snapshots backing additional session panels in custom layouts.
+    panel_session_views: HashMap<ThreadId, Vec<String>>,
+    panel_session_loads: HashSet<ThreadId>,
+    panel_session_scroll: HashMap<ThreadId, u16>,
+    panel_terminals: HashMap<u64, panel_terminals::PanelTerminal>,
+    pending_panel_terminals: HashSet<u64>,
+    panel_terminal_errors: HashMap<u64, String>,
+}
+
 pub(crate) struct App {
     statusline_picker: Option<statusline_picker::StatuslinePicker>,
     statusline_metrics: crate::statusline_metrics::StatuslineMetrics,
@@ -701,6 +713,8 @@ pub(crate) struct App {
     model_preview_load: Option<uuid::Uuid>,
     /// A parked parent view survives child cleanup until its own replay finishes.
     side_companions: HashMap<ThreadId, SideCompanion>,
+    /// Runtime state for dynamically added layout panels. Keep this out of the App stack frame.
+    dynamic_panels: Box<DynamicPanelsState>,
     zoomed_thread: Option<ThreadId>,
     /// Exact sidebar allocation at the terminal width where the width preset was applied.
     exact_sidebar_width: Option<(u16, u16)>,
@@ -1015,14 +1029,12 @@ impl App {
             self.chat_widget.acknowledge_program_status();
         }
         let idle_draw = matches!(event, TuiEvent::Draw);
-        if !self.agents_overview.sidebar_focused
-            && !self.agents_overview.command_reference_focused
+        if self.conversation_panel_has_focus()
             && let TuiEvent::Key(key) = &event
         {
             self.backtrack.observe_pending_select_exit_key(*key);
         }
-        if !self.agents_overview.sidebar_focused
-            && !self.agents_overview.command_reference_focused
+        if self.conversation_panel_has_focus()
             && let TuiEvent::Key(key) = &event
             && let Some(binding) = self.backtrack.select_exit_key
         {
@@ -1043,7 +1055,7 @@ impl App {
         {
             return Ok(AppRunControl::Continue);
         }
-        if !self.agents_overview.sidebar_focused
+        if !self.is_panel_focused(crate::app::panel_layout::PanelId::AgentCommandCenter)
             && matches!(&event, TuiEvent::Key(_))
             && self.handle_composer_copy_event(tui, &event, |tui, text| {
                 tui.copy_transcript_selection(text, crate::clipboard_copy::CopyFormat::PlainText)
@@ -1064,24 +1076,23 @@ impl App {
                 .borrow_mut()
                 .pause_clock();
         }
-        let transcript_owns_input = !self.agents_overview.sidebar_focused
-            && !self.agents_overview.command_reference_focused
+        let transcript_owns_input = self.conversation_panel_has_focus()
             && match (&event, &self.overlay) {
                 (TuiEvent::Key(key), Some(overlay)) => overlay
                     .input_transcript()
                     .is_some_and(|view| view.owns_interaction_key(*key)),
-            (TuiEvent::Key(key), None) => {
-                tui.is_owned_screen()
-                    && self.chat_widget.no_modal_or_popup_active()
-                    && self.transcript_view.owns_interaction_key(*key)
-            }
-            _ => false,
-        };
+                (TuiEvent::Key(key), None) => {
+                    tui.is_owned_screen()
+                        && self.chat_widget.no_modal_or_popup_active()
+                        && self.transcript_view.owns_interaction_key(*key)
+                }
+                _ => false,
+            };
         if let TuiEvent::Key(key) = &event
             && crate::text_selection::is_copy_key(*key)
-            && !self.agents_overview.sidebar_focused
+            && !self.is_panel_focused(crate::app::panel_layout::PanelId::AgentCommandCenter)
             && !transcript_owns_input
-            && !self.agents_overview.command_reference_focused
+            && !self.is_panel_focused(crate::app::panel_layout::PanelId::CommandList)
             && self.conversation_focus_available(tui)
             && let Some(painted) = self.conversation_frame.side_pane()
             && let Some(current) =
@@ -1093,7 +1104,7 @@ impl App {
             return Ok(AppRunControl::Continue);
         }
         if self.reconnect.offline
-            && !self.agents_overview.sidebar_focused
+            && !self.is_panel_focused(crate::app::panel_layout::PanelId::AgentCommandCenter)
             && !transcript_owns_input
             && self.chooser_focus() != Some(sidebar::PaneFocus::Sidebar)
             && !self.chat_widget.keymap_contexts().is_warnings()
@@ -1218,7 +1229,7 @@ impl App {
         {
             return Ok(AppRunControl::Continue);
         }
-        if self.agents_overview.command_reference_focused
+        if self.is_panel_focused(crate::app::panel_layout::PanelId::CommandList)
             && matches!(&event, TuiEvent::Key(_) | TuiEvent::Paste(_))
         {
             return Ok(AppRunControl::Continue);
@@ -1236,15 +1247,22 @@ impl App {
             && let Some(dock) = agents_overview_dock::layout(self, tui.terminal.viewport_area)
         {
             let position = (mouse.column, mouse.row).into();
-            if dock.sidebar.contains(position) && !self.agents_overview.sidebar_focused {
-                self.agents_overview.sidebar_focused = true;
+            if dock
+                .area(panel_layout::PanelId::AgentCommandCenter)
+                .contains(position)
+                && !self.is_panel_focused(crate::app::panel_layout::PanelId::AgentCommandCenter)
+            {
+                self.focus_panel(crate::app::panel_layout::PanelId::AgentCommandCenter);
                 tui.frame_requester().schedule_frame();
                 return Ok(AppRunControl::Continue);
             }
-            if (dock.conversation.contains(position) || dock.command_reference.contains(position))
-                && self.agents_overview.sidebar_focused
+            if (dock.conversation_area().contains(position)
+                || dock
+                    .area(panel_layout::PanelId::CommandList)
+                    .contains(position))
+                && self.is_panel_focused(crate::app::panel_layout::PanelId::AgentCommandCenter)
             {
-                self.agents_overview.sidebar_focused = false;
+                self.clear_panel_focus(crate::app::panel_layout::PanelId::AgentCommandCenter);
                 tui.frame_requester().schedule_frame();
             }
         }
@@ -1285,7 +1303,7 @@ impl App {
                 if self.reconnect.offline {
                     return Ok(AppRunControl::Continue);
                 }
-                self.agents_overview.command_reference_focused = false;
+                self.clear_panel_focus(crate::app::panel_layout::PanelId::CommandList);
                 let draft_cursor = self
                     .side_companions
                     .get_mut(&current.passive_thread)
@@ -1314,31 +1332,32 @@ impl App {
             && let Some(dock) = agents_overview_dock::layout(self, tui.terminal.viewport_area)
         {
             let position = (mouse.column, mouse.row).into();
-            if dock.sidebar.contains(position)
-                && (!self.agents_overview.sidebar_focused
-                    || self.agents_overview.command_reference_focused)
+            if dock
+                .area(panel_layout::PanelId::AgentCommandCenter)
+                .contains(position)
+                && (!self.is_panel_focused(crate::app::panel_layout::PanelId::AgentCommandCenter)
+                    || self.is_panel_focused(crate::app::panel_layout::PanelId::CommandList))
             {
-                self.agents_overview.sidebar_focused = true;
-                self.agents_overview.command_reference_focused = false;
+                self.focus_panel(crate::app::panel_layout::PanelId::AgentCommandCenter);
+                self.clear_panel_focus(crate::app::panel_layout::PanelId::CommandList);
                 tui.frame_requester().schedule_frame();
                 return Ok(AppRunControl::Continue);
             }
-            if dock.command_reference.contains(position) {
-                self.agents_overview.sidebar_focused = false;
-                self.agents_overview.command_reference_focused = true;
+            if dock
+                .area(panel_layout::PanelId::CommandList)
+                .contains(position)
+            {
+                self.clear_panel_focus(crate::app::panel_layout::PanelId::AgentCommandCenter);
+                self.focus_panel(crate::app::panel_layout::PanelId::CommandList);
                 tui.frame_requester().schedule_frame();
                 return Ok(AppRunControl::Continue);
             }
-            if dock.conversation.contains(position)
-                && (self.agents_overview.sidebar_focused
-                    || self.agents_overview.command_reference_focused)
-            {
-                self.agents_overview.sidebar_focused = false;
-                self.agents_overview.command_reference_focused = false;
+            if dock.conversation_area().contains(position) && !self.conversation_panel_has_focus() {
+                self.clear_focused_panel();
                 tui.frame_requester().schedule_frame();
             }
         }
-        if !self.agents_overview.sidebar_focused {
+        if !self.is_panel_focused(crate::app::panel_layout::PanelId::AgentCommandCenter) {
             self.cancel_primed_browsing_for_event(&event);
         }
         let voice_toggle = |app: &Self, key: KeyEvent| {
@@ -1365,7 +1384,7 @@ impl App {
         // Leave browsing before unhandled editing input reaches shortcuts or offline input.
         // Offline Enter cannot confirm a rewind and leaves the preview available to read.
         if tui.is_owned_screen()
-            && !self.agents_overview.sidebar_focused
+            && !self.is_panel_focused(crate::app::panel_layout::PanelId::AgentCommandCenter)
             && self.overlay.is_none()
             && self.backtrack.overlay_preview_active
             && (matches!(&event, TuiEvent::Key(key)
@@ -1404,7 +1423,7 @@ impl App {
             return Ok(AppRunControl::Continue);
         }
         if self.reconnect.offline
-            && !self.agents_overview.sidebar_focused
+            && !self.is_panel_focused(crate::app::panel_layout::PanelId::AgentCommandCenter)
             && !self.chat_widget.keymap_contexts().is_warnings()
             && !matches!(&self.overlay, Some(Overlay::Transcript(_)))
             && let TuiEvent::Key(key) = &event
@@ -1658,10 +1677,17 @@ impl App {
         self.render_chat_frame(tui, screen_size, true)
     }
 
-    fn render_chat_frame(&mut self, tui: &mut tui::Tui, screen_size: Size, preserve_pet: bool) -> Result<Rect> {
+    fn render_chat_frame(
+        &mut self,
+        tui: &mut tui::Tui,
+        screen_size: Size,
+        preserve_pet: bool,
+    ) -> Result<Rect> {
         self.ensure_agents_overview_sidebar_view();
+        let agent_command_center_focused =
+            self.is_panel_focused(crate::app::panel_layout::PanelId::AgentCommandCenter);
         if let Some(view) = self.agents_overview.sidebar_view.as_mut() {
-            view.set_docked_focus(self.agents_overview.sidebar_focused);
+            view.set_docked_focus(agent_command_center_focused);
         }
         self.chat_widget
             .set_sparkle_terminal_focus(tui.is_terminal_focused());
@@ -1679,7 +1705,7 @@ impl App {
             .selected_index_for_present_view(AGENTS_OVERVIEW_VIEW_ID)
             .is_some();
         if dashboard_visible {
-            self.agents_overview.command_reference_focused = false;
+            self.clear_panel_focus(crate::app::panel_layout::PanelId::CommandList);
         }
         let dock = (!dashboard_visible)
             .then(|| {
@@ -1691,16 +1717,16 @@ impl App {
             .flatten();
         if dock
             .as_ref()
-            .is_none_or(|dock| dock.command_reference.is_empty())
+            .is_none_or(|dock| dock.area(panel_layout::PanelId::CommandList).is_empty())
         {
-            self.agents_overview.command_reference_focused = false;
+            self.clear_panel_focus(crate::app::panel_layout::PanelId::CommandList);
         }
         let conversation_width = dock
             .as_ref()
-            .map_or(screen_size.width, |dock| dock.conversation.width);
+            .map_or(screen_size.width, |dock| dock.conversation_area().width);
         let command_items = dock
             .as_ref()
-            .filter(|dock| !dock.command_reference.is_empty())
+            .filter(|dock| !dock.area(panel_layout::PanelId::CommandList).is_empty())
             .map(|_| self.chat_widget.command_reference_items())
             .unwrap_or_default();
         let command_scroll = self.agents_overview.command_reference_scroll;
@@ -1733,26 +1759,33 @@ impl App {
                 } else {
                     agents_overview_dock::layout(self, frame_area)
                 };
-                let conversation_area = dock.as_ref().map_or(frame_area, |dock| dock.conversation);
+                let conversation_area = dock
+                    .as_ref()
+                    .map_or(frame_area, |dock| dock.conversation_area());
                 rendered_area = conversation_area;
                 chat_widget.render(conversation_area, frame.buffer);
                 if let Some(dock) = dock {
                     let left_junction_rows =
                         if let Some(view) = self.agents_overview.sidebar_view.as_ref() {
-                            let rows = view.docked_separator_rows(dock.sidebar);
-                            view.render_docked(dock.sidebar, frame.buffer);
+                            let rows = view.docked_separator_rows(
+                                dock.area(panel_layout::PanelId::AgentCommandCenter),
+                            );
+                            view.render_docked(
+                                dock.area(panel_layout::PanelId::AgentCommandCenter),
+                                frame.buffer,
+                            );
                             rows
                         } else {
                             Vec::new()
                         };
                     dock.render_divider(frame.buffer, self, &left_junction_rows);
-                    if !dock.command_reference.is_empty() {
+                    if !dock.area(panel_layout::PanelId::CommandList).is_empty() {
                         command_reference::render(
-                            dock.command_reference,
+                            dock.area(panel_layout::PanelId::CommandList),
                             frame.buffer,
                             &command_items,
                             command_scroll,
-                            self.agents_overview.command_reference_focused,
+                            self.is_panel_focused(crate::app::panel_layout::PanelId::CommandList),
                         );
                     }
                 }
@@ -1761,8 +1794,7 @@ impl App {
                 }
                 self.chat_widget
                     .note_rendered_width(conversation_area.width);
-                if !self.agents_overview.sidebar_focused
-                    && !self.agents_overview.command_reference_focused
+                if self.conversation_panel_has_focus()
                     && let Some((x, y)) = chat_widget.cursor_pos(conversation_area)
                 {
                     frame.set_cursor_style(chat_widget.cursor_style(conversation_area));
@@ -1781,30 +1813,30 @@ impl App {
                 .selected_index_for_present_view(AGENTS_OVERVIEW_VIEW_ID)
                 .is_some()
         {
-            self.agents_overview.command_reference_focused = false;
+            self.clear_panel_focus(crate::app::panel_layout::PanelId::CommandList);
             return false;
         }
         if self.overlay.is_some() || self.chat_widget.has_active_modal() {
-            if self.agents_overview.command_reference_focused {
-                self.agents_overview.command_reference_focused = false;
+            if self.is_panel_focused(crate::app::panel_layout::PanelId::CommandList) {
+                self.clear_panel_focus(crate::app::panel_layout::PanelId::CommandList);
                 tui.frame_requester().schedule_frame();
             }
             return false;
         }
         let Some(dock) = agents_overview_dock::layout(self, tui.terminal.viewport_area) else {
-            self.agents_overview.command_reference_focused = false;
+            self.clear_panel_focus(crate::app::panel_layout::PanelId::CommandList);
             return false;
         };
-        if dock.command_reference.is_empty() {
-            if self.agents_overview.command_reference_focused {
-                self.agents_overview.command_reference_focused = false;
+        if dock.area(panel_layout::PanelId::CommandList).is_empty() {
+            if self.is_panel_focused(crate::app::panel_layout::PanelId::CommandList) {
+                self.clear_panel_focus(crate::app::panel_layout::PanelId::CommandList);
                 tui.frame_requester().schedule_frame();
             }
             return false;
         }
         let delta = match event {
             TuiEvent::Key(key)
-                if self.agents_overview.command_reference_focused
+                if self.is_panel_focused(crate::app::panel_layout::PanelId::CommandList)
                     && matches!(key.kind, KeyEventKind::Press | KeyEventKind::Repeat)
                     && key.modifiers.is_empty() =>
             {
@@ -1821,7 +1853,7 @@ impl App {
                     _ => return false,
                 };
                 if !dock
-                    .command_reference
+                    .area(panel_layout::PanelId::CommandList)
                     .contains((mouse.column, mouse.row).into())
                 {
                     return false;
@@ -1831,7 +1863,8 @@ impl App {
             _ => return false,
         };
         let items = self.chat_widget.command_reference_items();
-        let max_scroll = command_reference::max_scroll(&items, dock.command_reference);
+        let max_scroll =
+            command_reference::max_scroll(&items, dock.area(panel_layout::PanelId::CommandList));
         self.agents_overview.command_reference_scroll = self
             .agents_overview
             .command_reference_scroll

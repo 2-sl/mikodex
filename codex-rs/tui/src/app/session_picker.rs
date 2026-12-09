@@ -120,8 +120,8 @@ impl App {
                 }
             }
             SessionSelection::AgentsOverview => {
-                self.agents_overview.sidebar_focused = true;
-                self.agents_overview.command_reference_focused = false;
+                self.focus_panel(crate::app::panel_layout::PanelId::AgentCommandCenter);
+                self.clear_panel_focus(crate::app::panel_layout::PanelId::CommandList);
                 self.refresh_in_memory_config_from_disk_best_effort("closing the session picker")
                     .await;
             }

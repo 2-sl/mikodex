@@ -162,7 +162,9 @@ fn visible_split(app: &App, tui: &Tui, area: Rect) -> Option<SidebarLayout> {
 pub(super) fn split_layout(app: &App, tui: &Tui, area: Rect) -> Option<SidebarLayout> {
     if let Some(dock) = super::agents_overview_dock::layout(app, area)
         && dock.custom
-        && !dock.side_session.is_empty()
+        && !dock
+            .area(super::panel_layout::PanelId::SideSession)
+            .is_empty()
     {
         return custom_pair_layout(app, &dock).map(SidebarLayout::Chat);
     }
@@ -207,8 +209,7 @@ pub(super) fn side_session_available(app: &App) -> bool {
         .selected_index_for_present_view(AGENTS_OVERVIEW_VIEW_ID)
         .is_some()
         || !app.local_settings.transcript_mode.is_owned()
-        || (app.zoomed_thread.is_some()
-            && app.zoomed_thread == app.current_displayed_thread_id())
+        || (app.zoomed_thread.is_some() && app.zoomed_thread == app.current_displayed_thread_id())
     {
         return false;
     }
@@ -239,8 +240,10 @@ pub(super) fn custom_pair_layout(
     app: &App,
     dock: &super::agents_overview_dock::AgentsOverviewDockLayout,
 ) -> Option<SidePaneLayout> {
-    if dock.main_panel.is_empty()
-        || dock.side_session.is_empty()
+    if dock.area(super::panel_layout::PanelId::Main).is_empty()
+        || dock
+            .area(super::panel_layout::PanelId::SideSession)
+            .is_empty()
         || app
             .chat_widget
             .selected_index_for_present_view(AGENTS_OVERVIEW_VIEW_ID)
@@ -252,9 +255,17 @@ pub(super) fn custom_pair_layout(
     let owner = side_session_owner(app, child)?;
     let active = app.current_displayed_thread_id()?;
     let (focused, passive_panel, passive_thread) = if active == child {
-        (dock.side_session, dock.main_panel, owner)
+        (
+            dock.area(super::panel_layout::PanelId::SideSession),
+            dock.area(super::panel_layout::PanelId::Main),
+            owner,
+        )
     } else if active == owner {
-        (dock.main_panel, dock.side_session, child)
+        (
+            dock.area(super::panel_layout::PanelId::Main),
+            dock.area(super::panel_layout::PanelId::SideSession),
+            child,
+        )
     } else {
         return None;
     };
@@ -331,7 +342,13 @@ pub(super) fn sidebar_areas(app: &App, tui: &Tui, area: Rect, fraction: f64) -> 
     let preview_percent = preview_width.map(|width| width_percent(width, area.width));
     let saved = app.local_settings.tui.sidebar_width_percent;
     let default_width = if target.is_some_and(|target| {
-        matches!(target, ResizeTarget::Sidebar { content: sidebar::SidebarContent::Chat(_), .. })
+        matches!(
+            target,
+            ResizeTarget::Sidebar {
+                content: sidebar::SidebarContent::Chat(_),
+                ..
+            }
+        )
     }) {
         area.width / 2
     } else {
@@ -349,7 +366,7 @@ pub(super) fn sidebar_areas(app: &App, tui: &Tui, area: Rect, fraction: f64) -> 
         {
             width
         }
-        _ => preferred_width(area.width, preview_percent.or(saved), default_width)
+        _ => preferred_width(area.width, preview_percent.or(saved), default_width),
     };
     // A newly focused composer needs a cell even on the first opening frame.
     let open = target.is_some();

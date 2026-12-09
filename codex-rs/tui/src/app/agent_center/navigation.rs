@@ -151,6 +151,13 @@ impl AgentsOverviewView {
 
     pub(in crate::app) fn scroll_mouse(&self, event: MouseEvent) -> bool {
         let mut state = self.state();
+        Self::scroll_mouse_state(&mut state, event)
+    }
+
+    pub(in crate::app) fn scroll_mouse_state(
+        state: &mut AgentsOverviewViewState,
+        event: MouseEvent,
+    ) -> bool {
         if state.help_top.is_none()
             && state.rename_target.is_none()
             && let Some(rows) = crate::bottom_pane::wheel_rows_in(event, state.details_scroll_area)

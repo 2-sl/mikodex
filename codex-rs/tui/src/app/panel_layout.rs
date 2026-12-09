@@ -1,13 +1,17 @@
+use super::App;
 use crossterm::event::{KeyCode, KeyEventKind, MouseButton, MouseEventKind};
 use ratatui::buffer::Buffer;
 use ratatui::layout::{Constraint, Direction, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::Line;
 use ratatui::widgets::{Block, Clear, Paragraph, Widget};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
-const MAX_EXPRESSION_BYTES: usize = 512;
+use codex_protocol::ThreadId;
+
+const MAX_EXPRESSION_BYTES: usize = 4096;
 const MAX_DEPTH: usize = 8;
+const MAX_PANELS: usize = 32;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Axis {
@@ -15,40 +19,59 @@ pub(crate) enum Axis {
     Rows,
 }
 
+/// Stable panel identity. Built-in panels keep their readable names; user panels encode their
+/// type and instance directly into the saved layout expression.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(crate) enum Panel {
+pub(crate) enum PanelId {
     Main,
     AgentCommandCenter,
     CommandList,
     SideSession,
+    Session(ThreadId),
+    Empty(u64),
+    Terminal(u64),
 }
 
-impl Panel {
-    fn name(self) -> &'static str {
+impl PanelId {
+    fn name(self) -> String {
         match self {
-            Self::Main => "main",
-            Self::AgentCommandCenter => "agent-command-center",
-            Self::CommandList => "command-list",
-            Self::SideSession => "side-session",
+            Self::Main => "main".to_string(),
+            Self::AgentCommandCenter => "agent-command-center".to_string(),
+            Self::CommandList => "command-list".to_string(),
+            Self::SideSession => "side-session".to_string(),
+            Self::Session(thread_id) => format!("session-{thread_id}"),
+            Self::Empty(id) => format!("empty-{id}"),
+            Self::Terminal(id) => format!("terminal-{id}"),
         }
     }
 
-    fn label(self) -> &'static str {
+    pub(crate) fn label(self) -> String {
         match self {
-            Self::Main => "Main conversation",
-            Self::AgentCommandCenter => "Agent Command Center",
-            Self::CommandList => "Command list",
-            Self::SideSession => "Side session",
+            Self::Main => "Main conversation".to_string(),
+            Self::AgentCommandCenter => "Agent Command Center".to_string(),
+            Self::CommandList => "Command list".to_string(),
+            Self::SideSession => "Side session".to_string(),
+            Self::Session(thread_id) => format!("Session {}", thread_id.to_string().chars().take(8).collect::<String>()),
+            Self::Empty(id) => format!("Empty panel {id}"),
+            Self::Terminal(id) => format!("Terminal {id}"),
         }
     }
 
-    fn index(self) -> usize {
-        match self {
-            Self::Main => 0,
-            Self::AgentCommandCenter => 1,
-            Self::CommandList => 2,
-            Self::SideSession => 3,
-        }
+    fn instance(self) -> PanelInstance {
+        let content = match self {
+            Self::Main => PanelContent::ActiveConversation,
+            Self::AgentCommandCenter => PanelContent::AgentCommandCenter,
+            Self::CommandList => PanelContent::CommandList,
+            Self::SideSession => PanelContent::PairedSideConversation,
+            Self::Session(thread_id) => PanelContent::Session(thread_id),
+            Self::Empty(_) => PanelContent::Empty,
+            Self::Terminal(id) => PanelContent::Terminal(id),
+        };
+        PanelInstance { id: self, content }
+    }
+
+    pub(crate) fn is_dynamic(self) -> bool {
+        matches!(self, Self::Session(_) | Self::Empty(_) | Self::Terminal(_))
     }
 
     const ALL: [Self; 4] = [
@@ -59,9 +82,103 @@ impl Panel {
     ];
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PanelContent {
+    ActiveConversation,
+    PairedSideConversation,
+    AgentCommandCenter,
+    CommandList,
+    Session(ThreadId),
+    Empty,
+    Terminal(u64),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct PanelInstance {
+    pub(crate) id: PanelId,
+    pub(crate) content: PanelContent,
+}
+
+impl PanelInstance {
+    pub(crate) fn is_conversation(self) -> bool {
+        matches!(
+            self.content,
+            PanelContent::ActiveConversation | PanelContent::PairedSideConversation
+        )
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct PanelFocus {
+    focused: Option<PanelId>,
+}
+
+impl PanelFocus {
+    fn focused_panel(self, active_conversation: PanelId) -> PanelId {
+        self.focused.unwrap_or(active_conversation)
+    }
+
+    fn focus(&mut self, panel: PanelId) {
+        self.focused = (!panel.instance().is_conversation()).then_some(panel);
+    }
+
+    fn clear(&mut self, panel: PanelId) {
+        if self.focused == Some(panel) {
+            self.focused = None;
+        }
+    }
+
+    fn clear_all(&mut self) {
+        self.focused = None;
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct PanelPlacement {
+    pub(crate) panel: PanelInstance,
+    pub(crate) area: Rect,
+}
+
+#[derive(Clone, Debug, Default)]
+struct PanelRegistry {
+    instances: Vec<PanelInstance>,
+}
+
+impl PanelRegistry {
+    fn current(
+        show_agent_command_center: bool,
+        show_command_list: bool,
+        show_side_session: bool,
+        tree: &Node,
+    ) -> Self {
+        let mut instances = vec![PanelId::Main.instance()];
+        if show_agent_command_center {
+            instances.push(PanelId::AgentCommandCenter.instance());
+        }
+        if show_command_list {
+            instances.push(PanelId::CommandList.instance());
+        }
+        if show_side_session {
+            instances.push(PanelId::SideSession.instance());
+        }
+        for panel in panels_in_tree(tree).into_iter().filter(|panel| panel.is_dynamic()) {
+            instances.push(panel.instance());
+        }
+        Self { instances }
+    }
+
+    fn ids(&self) -> HashSet<PanelId> {
+        self.instances.iter().map(|panel| panel.id).collect()
+    }
+
+    fn instance(&self, id: PanelId) -> Option<PanelInstance> {
+        self.instances.iter().find(|panel| panel.id == id).copied()
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Node {
-    Pane(Panel),
+    Pane(PanelId),
     Split {
         axis: Axis,
         children: Vec<WeightedNode>,
@@ -76,7 +193,7 @@ struct WeightedNode {
 
 #[derive(Clone, Debug)]
 enum ProjectedNode {
-    Pane(Panel),
+    Pane(PanelId),
     Split {
         axis: Axis,
         path: Vec<u16>,
@@ -125,14 +242,83 @@ impl Default for Axis {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub(crate) struct ResolvedLayout {
-    pub(crate) main: Rect,
-    pub(crate) agent_command_center: Rect,
-    pub(crate) command_list: Rect,
-    pub(crate) side_session: Rect,
-    pub(crate) separators: [Separator; 3],
-    pub(crate) separator_count: usize,
+    pub(crate) panels: Vec<PanelPlacement>,
+    pub(crate) separators: Vec<Separator>,
+}
+
+impl ResolvedLayout {
+    pub(crate) fn area(&self, id: PanelId) -> Rect {
+        self.panels
+            .iter()
+            .find(|placement| placement.panel.id == id)
+            .map_or_else(Rect::default, |placement| placement.area)
+    }
+
+    pub(crate) fn has_panel(&self, id: PanelId) -> bool {
+        self.panels.iter().any(|placement| placement.panel.id == id)
+    }
+
+    pub(crate) fn set_panel_area(&mut self, id: PanelId, area: Rect) {
+        if area.is_empty() {
+            return;
+        }
+        let placement = PanelPlacement {
+            panel: id.instance(),
+            area,
+        };
+        if let Some(existing) = self
+            .panels
+            .iter_mut()
+            .find(|existing| existing.panel.id == id)
+        {
+            *existing = placement;
+        } else {
+            self.panels.push(placement);
+        }
+    }
+
+    pub(crate) fn from_areas(areas: impl IntoIterator<Item = (PanelId, Rect)>) -> Self {
+        let mut layout = Self::default();
+        for (id, area) in areas {
+            layout.set_panel_area(id, area);
+        }
+        layout
+    }
+}
+
+impl App {
+    pub(super) fn focused_panel_id(&self) -> PanelId {
+        let active_conversation = if super::side_pane::side_session_is_active(self) {
+            PanelId::SideSession
+        } else {
+            PanelId::Main
+        };
+        self.agents_overview
+            .panel_focus
+            .focused_panel(active_conversation)
+    }
+
+    pub(super) fn is_panel_focused(&self, panel: PanelId) -> bool {
+        self.focused_panel_id() == panel
+    }
+
+    pub(super) fn conversation_panel_has_focus(&self) -> bool {
+        self.focused_panel_id().instance().is_conversation()
+    }
+
+    pub(super) fn focus_panel(&mut self, panel: PanelId) {
+        self.agents_overview.panel_focus.focus(panel);
+    }
+
+    pub(super) fn clear_panel_focus(&mut self, panel: PanelId) {
+        self.agents_overview.panel_focus.clear(panel);
+    }
+
+    pub(super) fn clear_focused_panel(&mut self) {
+        self.agents_overview.panel_focus.clear_all();
+    }
 }
 
 pub(crate) fn normalize(expression: &str) -> Result<String, String> {
@@ -152,28 +338,17 @@ pub(crate) fn resolve(
     let expression = expression.trim();
     let expression = expression.strip_prefix("v1:").unwrap_or(expression);
     let tree = parse(expression)?;
-    let available = HashSet::from([
-        Panel::Main,
-        if show_agent_command_center {
-            Panel::AgentCommandCenter
-        } else {
-            Panel::Main
-        },
-        if show_command_list {
-            Panel::CommandList
-        } else {
-            Panel::Main
-        },
-        if show_side_session {
-            Panel::SideSession
-        } else {
-            Panel::Main
-        },
-    ]);
+    let registry = PanelRegistry::current(
+        show_agent_command_center,
+        show_command_list,
+        show_side_session,
+        &tree,
+    );
+    let available = registry.ids();
     let projected =
-        project(&tree, &available, &mut Vec::new()).unwrap_or(ProjectedNode::Pane(Panel::Main));
+        project(&tree, &available, &mut Vec::new()).unwrap_or(ProjectedNode::Pane(PanelId::Main));
     let mut resolved = ResolvedLayout::default();
-    solve_projected(&projected, area, &mut resolved);
+    solve_projected(&projected, area, &mut resolved, &registry);
     Ok(resolved)
 }
 
@@ -196,9 +371,10 @@ pub(crate) fn resize_resolved_divider(
         show_agent_command_center,
         show_command_list,
         show_side_session,
+        &tree,
     );
     let projected =
-        project(&tree, &available, &mut Vec::new()).unwrap_or(ProjectedNode::Pane(Panel::Main));
+        project(&tree, &available, &mut Vec::new()).unwrap_or(ProjectedNode::Pane(PanelId::Main));
     let path = &target.split_path[..usize::from(target.path_len).min(MAX_DEPTH)];
     let Some((axis, split_area, projected_children)) =
         projected_split_at_path(&projected, area, path)
@@ -260,13 +436,13 @@ pub(crate) fn resize_resolved_divider(
     for child in children.iter_mut() {
         child.weight = ((u64::from(child.weight) * 1000 + u64::from(max_weight) / 2)
             / u64::from(max_weight))
-            .clamp(1, 1000) as u32;
+        .clamp(1, 1000) as u32;
     }
     let max_size = resized.iter().copied().max().unwrap_or(1).max(1) as u64;
     for (child, size) in projected_children.iter().zip(resized) {
         if let Some(original) = children.get_mut(usize::from(child.original_index)) {
-            original.weight = ((size as u64 * 1000 + max_size / 2) / max_size).clamp(1, 1000)
-                as u32;
+            original.weight =
+                ((size as u64 * 1000 + max_size / 2) / max_size).clamp(1, 1000) as u32;
         }
     }
     Ok(Some(normalize(&format_node(&tree))?))
@@ -382,8 +558,8 @@ fn parse(expression: &str) -> Result<Node, String> {
     if main_count != 1 {
         return Err("A layout must contain the main panel exactly once.".to_string());
     }
-    if panels.len() > 4 {
-        return Err("A layout can contain at most four different panels.".to_string());
+    if panels.len() > MAX_PANELS {
+        return Err(format!("A layout can contain at most {MAX_PANELS} panels."));
     }
     Ok(tree)
 }
@@ -430,14 +606,27 @@ impl Parser<'_> {
                 }
                 Ok(Node::Split { axis, children })
             }
-            "main" | "conversation" => Ok(Node::Pane(Panel::Main)),
+            "main" | "conversation" => Ok(Node::Pane(PanelId::Main)),
             "agent-command-center" | "agent-center" | "acc" => {
-                Ok(Node::Pane(Panel::AgentCommandCenter))
+                Ok(Node::Pane(PanelId::AgentCommandCenter))
             }
-            "command-list" | "commands" | "cl" => Ok(Node::Pane(Panel::CommandList)),
-            "side-session" | "side" => Ok(Node::Pane(Panel::SideSession)),
+            "command-list" | "commands" | "cl" => Ok(Node::Pane(PanelId::CommandList)),
+            "side-session" | "side" => Ok(Node::Pane(PanelId::SideSession)),
+            _ if normalized.starts_with("session-") => {
+                let value = &name["session-".len()..];
+                ThreadId::from_string(value)
+                    .map(PanelId::Session)
+                    .map(Node::Pane)
+                    .map_err(|_| format!("Invalid session panel id '{name}'. Use session-<thread-id>"))
+            }
+            _ if normalized.starts_with("empty-") => parse_dynamic_id(&name, "empty-")
+                .map(PanelId::Empty)
+                .map(Node::Pane),
+            _ if normalized.starts_with("terminal-") => parse_dynamic_id(&name, "terminal-")
+                .map(PanelId::Terminal)
+                .map(Node::Pane),
             _ => Err(format!(
-                "Unknown panel or split '{name}'. Use main, agent-command-center, command-list, side-session, columns(...), or rows(...)."
+                "Unknown panel or split '{name}'. Use main, agent-command-center, command-list, side-session, session-<thread-id>, empty-<id>, terminal-<id>, columns(...), or rows(...)."
             )),
         }
     }
@@ -459,7 +648,7 @@ impl Parser<'_> {
                 .ok()
                 .and_then(|value| value.parse::<u32>().ok())
                 .filter(|value| (1..=1000).contains(value))
-                .ok_or_else(|| "Panel weights must be between 1 and 1000.".to_string())?;
+                .ok_or_else(|| "PanelId weights must be between 1 and 1000.".to_string())?;
             parsed
         } else {
             1
@@ -506,18 +695,29 @@ impl Parser<'_> {
     }
 }
 
+fn parse_dynamic_id(name: &str, prefix: &str) -> Result<u64, String> {
+    name[prefix.len()..]
+        .parse::<u64>()
+        .ok()
+        .filter(|id| *id > 0)
+        .ok_or_else(|| format!("Invalid panel id '{name}'. The numeric id must be greater than zero."))
+}
+
 fn collect_panels(
     node: &Node,
-    panels: &mut HashSet<Panel>,
+    panels: &mut HashSet<PanelId>,
     main_count: &mut usize,
 ) -> Result<(), String> {
     match node {
         Node::Pane(panel) => {
-            if *panel == Panel::Main {
+            if *panel == PanelId::Main {
                 *main_count += 1;
             }
             if !panels.insert(*panel) {
-                return Err(format!("Panel '{}' appears more than once.", panel.name()));
+                return Err(format!(
+                    "PanelId '{}' appears more than once.",
+                    panel.name()
+                ));
             }
         }
         Node::Split { children, .. } => {
@@ -531,7 +731,7 @@ fn collect_panels(
 
 fn format_node(node: &Node) -> String {
     match node {
-        Node::Pane(panel) => panel.name().to_string(),
+        Node::Pane(panel) => panel.name(),
         Node::Split { axis, children } => {
             let name = match axis {
                 Axis::Columns => "columns",
@@ -558,21 +758,22 @@ fn available_panels(
     show_agent_command_center: bool,
     show_command_list: bool,
     show_side_session: bool,
-) -> HashSet<Panel> {
-    let mut available = HashSet::from([Panel::Main]);
-    if show_agent_command_center {
-        available.insert(Panel::AgentCommandCenter);
-    }
-    if show_command_list {
-        available.insert(Panel::CommandList);
-    }
-    if show_side_session {
-        available.insert(Panel::SideSession);
-    }
-    available
+    tree: &Node,
+) -> HashSet<PanelId> {
+    PanelRegistry::current(
+        show_agent_command_center,
+        show_command_list,
+        show_side_session,
+        tree,
+    )
+    .ids()
 }
 
-fn project(node: &Node, available: &HashSet<Panel>, path: &mut Vec<u16>) -> Option<ProjectedNode> {
+fn project(
+    node: &Node,
+    available: &HashSet<PanelId>,
+    path: &mut Vec<u16>,
+) -> Option<ProjectedNode> {
     match node {
         Node::Pane(panel) => available
             .contains(panel)
@@ -614,14 +815,21 @@ fn projected_weighted_children(children: &[ProjectedChild]) -> Vec<WeightedNode>
         .collect()
 }
 
-fn solve_projected(node: &ProjectedNode, area: Rect, resolved: &mut ResolvedLayout) {
+fn solve_projected(
+    node: &ProjectedNode,
+    area: Rect,
+    resolved: &mut ResolvedLayout,
+    registry: &PanelRegistry,
+) {
     match node {
-        ProjectedNode::Pane(panel) => match panel {
-            Panel::Main => resolved.main = area,
-            Panel::AgentCommandCenter => resolved.agent_command_center = area,
-            Panel::CommandList => resolved.command_list = area,
-            Panel::SideSession => resolved.side_session = area,
-        },
+        ProjectedNode::Pane(panel) => {
+            if let Some(instance) = registry.instance(*panel) {
+                resolved.panels.push(PanelPlacement {
+                    panel: instance,
+                    area,
+                });
+            }
+        }
         ProjectedNode::Split {
             axis,
             path,
@@ -644,7 +852,7 @@ fn solve_projected(node: &ProjectedNode, area: Rect, resolved: &mut ResolvedLayo
                         Rect::new(area.x, area.y.saturating_add(offset), area.width, size)
                     }
                 };
-                solve_projected(&child.node, child_area, resolved);
+                solve_projected(&child.node, child_area, resolved, registry);
                 offset = offset.saturating_add(size);
                 if index + 1 < children.len() {
                     let divider = match axis {
@@ -655,23 +863,19 @@ fn solve_projected(node: &ProjectedNode, area: Rect, resolved: &mut ResolvedLayo
                             Rect::new(area.x, area.y.saturating_add(offset), area.width, 1)
                         }
                     };
-                    if resolved.separator_count < resolved.separators.len()
-                        && divider.x < area.right()
-                        && divider.y < area.bottom()
-                    {
+                    if divider.x < area.right() && divider.y < area.bottom() {
                         let mut split_path = [0; MAX_DEPTH];
                         for (destination, source) in split_path.iter_mut().zip(path.iter()) {
                             *destination = *source;
                         }
-                        resolved.separators[resolved.separator_count] = Separator {
+                        resolved.separators.push(Separator {
                             axis: *axis,
                             area: divider,
                             split_path,
                             path_len: path.len().min(MAX_DEPTH) as u8,
                             first_child_index: children[index].original_index,
                             second_child_index: children[index + 1].original_index,
-                        };
-                        resolved.separator_count += 1;
+                        });
                     }
                     offset = offset.saturating_add(1);
                 }
@@ -799,9 +1003,10 @@ fn proportional_shares(total: usize, weights: &[u32]) -> Vec<usize> {
 fn minimum_extent(node: &Node, axis: Axis) -> usize {
     match node {
         Node::Pane(panel) => match (panel, axis) {
-            (Panel::Main, Axis::Columns) => 32,
-            (Panel::AgentCommandCenter, Axis::Columns) => 12,
-            (Panel::CommandList, Axis::Columns) | (Panel::SideSession, Axis::Columns) => 20,
+            (PanelId::Main, Axis::Columns) => 32,
+            (PanelId::AgentCommandCenter, Axis::Columns) => 12,
+            (PanelId::CommandList, Axis::Columns) | (PanelId::SideSession, Axis::Columns) => 20,
+            (PanelId::Session(_) | PanelId::Empty(_) | PanelId::Terminal(_), Axis::Columns) => 16,
             (_, Axis::Rows) => 3,
         },
         Node::Split {
@@ -820,6 +1025,132 @@ fn minimum_extent(node: &Node, axis: Axis) -> usize {
             .max()
             .unwrap_or(1),
     }
+}
+
+pub(crate) fn panel_ids(expression: &str) -> Result<Vec<PanelId>, String> {
+    let expression = expression.trim();
+    let expression = expression.strip_prefix("v1:").unwrap_or(expression);
+    parse(expression).map(|tree| panels_in_tree(&tree))
+}
+
+fn panels_in_tree(node: &Node) -> Vec<PanelId> {
+    fn visit(node: &Node, panels: &mut Vec<PanelId>) {
+        match node {
+            Node::Pane(panel) => panels.push(*panel),
+            Node::Split { children, .. } => {
+                for child in children {
+                    visit(&child.node, panels);
+                }
+            }
+        }
+    }
+    let mut panels = Vec::new();
+    visit(node, &mut panels);
+    panels
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum NewPanelKind {
+    Empty,
+    Terminal,
+    Session(ThreadId),
+}
+
+pub(crate) fn session_snapshot_lines(turns: &[codex_app_server_protocol::Turn]) -> Vec<String> {
+    fn text_fields(value: &serde_json::Value, output: &mut Vec<String>) {
+        match value {
+            serde_json::Value::Object(object) => {
+                for (key, value) in object {
+                    if matches!(key.as_str(), "text" | "command" | "aggregatedOutput") {
+                        if let Some(text) = value.as_str().filter(|text| !text.trim().is_empty()) {
+                            output.push(text.to_string());
+                        }
+                    } else if matches!(key.as_str(), "content" | "parts" | "input") {
+                        text_fields(value, output);
+                    }
+                }
+            }
+            serde_json::Value::Array(values) => {
+                for value in values {
+                    text_fields(value, output);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    let mut lines = Vec::new();
+    for turn in turns {
+        for item in turn.item_payloads() {
+            let value = serde_json::to_value(item).unwrap_or(serde_json::Value::Null);
+            let kind = value
+                .get("type")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or("activity");
+            let label = if kind.to_ascii_lowercase().contains("user") {
+                "You"
+            } else if kind.to_ascii_lowercase().contains("agent") {
+                "Assistant"
+            } else if kind.to_ascii_lowercase().contains("command") {
+                "Tool"
+            } else {
+                continue;
+            };
+            let mut content = Vec::new();
+            text_fields(&value, &mut content);
+            for text in content {
+                let text = text.trim();
+                if !text.is_empty() {
+                    lines.push(format!("{label}: {text}"));
+                }
+            }
+        }
+    }
+    if lines.len() > 500 {
+        lines.drain(..lines.len() - 500);
+    }
+    lines
+}
+
+pub(crate) fn append_panel(expression: Option<&str>, kind: NewPanelKind) -> Result<String, String> {
+    let base = expression
+        .map(str::trim)
+        .map(|value| value.strip_prefix("v1:").unwrap_or(value))
+        .filter(|value| !value.is_empty())
+        .unwrap_or(DEFAULT_LAYOUT_EXPRESSION);
+    let mut tree = parse(base)?;
+    let existing = panels_in_tree(&tree);
+    if existing.len() >= MAX_PANELS {
+        return Err(format!("A layout can contain at most {MAX_PANELS} panels."));
+    }
+    let panel = match kind {
+        NewPanelKind::Empty => PanelId::Empty(
+            existing.iter().filter_map(|panel| match panel {
+                PanelId::Empty(id) => Some(*id),
+                _ => None,
+            }).max().unwrap_or(0).saturating_add(1),
+        ),
+        NewPanelKind::Terminal => PanelId::Terminal(
+            existing.iter().filter_map(|panel| match panel {
+                PanelId::Terminal(id) => Some(*id),
+                _ => None,
+            }).max().unwrap_or(0).saturating_add(1),
+        ),
+        NewPanelKind::Session(thread_id) => {
+            if existing.contains(&PanelId::Session(thread_id)) {
+                return Err(format!("Session {thread_id} already has a panel."));
+            }
+            PanelId::Session(thread_id)
+        }
+    };
+    tree = Node::Split {
+        axis: Axis::Columns,
+        children: vec![
+            WeightedNode { weight: 1, node: tree },
+            WeightedNode { weight: 1, node: Node::Pane(panel) },
+        ],
+    };
+    normalize(&format_node(&tree))
 }
 
 const DEFAULT_LAYOUT_EXPRESSION: &str = "columns(agent-command-center,main,command-list)";
@@ -859,16 +1190,15 @@ pub(crate) struct PanelLayoutEditor {
     tree: Node,
     done: bool,
     result: Option<String>,
-    selected: Panel,
-    dragging: Option<Panel>,
+    selected: PanelId,
+    dragging: Option<PanelId>,
     divider_drag: Option<DividerDrag>,
-    drop_hint: Option<(Panel, DropPlacement)>,
+    drop_hint: Option<(PanelId, DropPlacement)>,
     preview_area: Rect,
     palette_area: Rect,
-    pane_areas: [Rect; 4],
-    palette_areas: [Rect; 4],
-    separators: [Separator; 3],
-    separator_count: usize,
+    pane_areas: HashMap<PanelId, Rect>,
+    palette_areas: HashMap<PanelId, Rect>,
+    separators: Vec<Separator>,
     buttons: [Rect; 3],
 }
 
@@ -891,16 +1221,15 @@ impl PanelLayoutEditor {
             tree,
             done: false,
             result: None,
-            selected: Panel::Main,
+            selected: PanelId::Main,
             dragging: None,
             divider_drag: None,
             drop_hint: None,
             preview_area: Rect::default(),
             palette_area: Rect::default(),
-            pane_areas: [Rect::default(); 4],
-            palette_areas: [Rect::default(); 4],
-            separators: [Separator::default(); 3],
-            separator_count: 0,
+            pane_areas: HashMap::new(),
+            palette_areas: HashMap::new(),
+            separators: Vec::new(),
             buttons: [Rect::default(); 3],
         }
     }
@@ -911,6 +1240,15 @@ impl PanelLayoutEditor {
 
     pub(crate) fn take_result(&mut self) -> Option<String> {
         self.result.take()
+    }
+
+    fn apply_resolved_layout(&mut self, layout: ResolvedLayout) {
+        self.pane_areas = layout
+            .panels
+            .iter()
+            .map(|placement| (placement.panel.id, placement.area))
+            .collect();
+        self.separators = layout.separators;
     }
 
     pub(crate) fn handle_event(
@@ -981,7 +1319,7 @@ impl PanelLayoutEditor {
         let palette_inner = palette_block.inner(columns[1]);
         palette_block.render(columns[1], buf);
         self.palette_area = columns[1];
-        self.palette_areas = [Rect::default(); 4];
+        self.palette_areas.clear();
 
         let layout = resolve(
             &format_node(&self.tree),
@@ -991,19 +1329,9 @@ impl PanelLayoutEditor {
             true,
         )
         .unwrap_or_default();
-        self.pane_areas = [
-            layout.main,
-            layout.agent_command_center,
-            layout.command_list,
-            layout.side_session,
-        ];
-        self.separators = layout.separators;
-        self.separator_count = layout.separator_count;
-        for panel in Panel::ALL {
-            if !contains_panel(&self.tree, panel) {
-                continue;
-            }
-            let pane = self.pane_areas[panel.index()];
+        self.apply_resolved_layout(layout);
+        for panel in panels_in_tree(&self.tree) {
+            let pane = self.pane_areas.get(&panel).copied().unwrap_or_default();
             if pane.is_empty() {
                 continue;
             }
@@ -1035,13 +1363,9 @@ impl PanelLayoutEditor {
                 })
                 .render(pane, buf);
         }
-        draw_separators(
-            buf,
-            &self.separators[..self.separator_count],
-            Style::default().fg(Color::DarkGray),
-        );
+        draw_separators(buf, &self.separators, Style::default().fg(Color::DarkGray));
 
-        let unplaced = Panel::ALL
+        let unplaced = PanelId::ALL
             .into_iter()
             .filter(|panel| !contains_panel(&self.tree, *panel))
             .collect::<Vec<_>>();
@@ -1070,7 +1394,7 @@ impl PanelLayoutEditor {
                 .split(list_area);
             for (panel, slot) in unplaced.into_iter().zip(slots.iter()) {
                 let slot = *slot;
-                self.palette_areas[panel.index()] = slot;
+                self.palette_areas.insert(panel, slot);
                 let color = if self.selected == panel {
                     Color::Yellow
                 } else {
@@ -1173,7 +1497,11 @@ impl PanelLayoutEditor {
                         (target != source).then(|| {
                             (
                                 target,
-                                drop_placement(self.pane_areas[target.index()], x, y),
+                                drop_placement(
+                                    self.pane_areas.get(&target).copied().unwrap_or_default(),
+                                    x,
+                                    y,
+                                ),
                             )
                         })
                     });
@@ -1185,7 +1513,11 @@ impl PanelLayoutEditor {
                 } else if let Some(source) = self.dragging.take() {
                     if let Some(target) = self.panel_at(x, y) {
                         if target != source {
-                            let placement = drop_placement(self.pane_areas[target.index()], x, y);
+                            let placement = drop_placement(
+                                self.pane_areas.get(&target).copied().unwrap_or_default(),
+                                x,
+                                y,
+                            );
                             place_panel(&mut self.tree, source, target, placement);
                         }
                     } else if contains_point(self.palette_area, x, y) {
@@ -1211,20 +1543,24 @@ impl PanelLayoutEditor {
         }
     }
 
-    fn panel_at(&self, x: u16, y: u16) -> Option<Panel> {
-        Panel::ALL
-            .into_iter()
-            .find(|panel| contains_point(self.pane_areas[panel.index()], x, y))
+    fn panel_at(&self, x: u16, y: u16) -> Option<PanelId> {
+        panels_in_tree(&self.tree).into_iter().find(|panel| {
+            self.pane_areas
+                .get(panel)
+                .is_some_and(|area| contains_point(*area, x, y))
+        })
     }
 
-    fn palette_panel_at(&self, x: u16, y: u16) -> Option<Panel> {
-        Panel::ALL
-            .into_iter()
-            .find(|panel| contains_point(self.palette_areas[panel.index()], x, y))
+    fn palette_panel_at(&self, x: u16, y: u16) -> Option<PanelId> {
+        PanelId::ALL.into_iter().find(|panel| {
+            self.palette_areas
+                .get(panel)
+                .is_some_and(|area| contains_point(*area, x, y))
+        })
     }
 
     fn separator_at(&self, x: u16, y: u16) -> Option<Separator> {
-        self.separators[..self.separator_count]
+        self.separators
             .iter()
             .copied()
             .find(|separator| contains_point(separator.area, x, y))
@@ -1248,34 +1584,44 @@ impl PanelLayoutEditor {
     }
 
     fn cycle_selection(&mut self, forward: bool) {
-        let index = self.selected.index();
-        self.selected = Panel::ALL[if forward {
-            (index + 1) % Panel::ALL.len()
+        let mut panels = PanelId::ALL.to_vec();
+        for panel in panels_in_tree(&self.tree) {
+            if !panels.contains(&panel) {
+                panels.push(panel);
+            }
+        }
+        let index = panels.iter().position(|panel| *panel == self.selected).unwrap_or(0);
+        self.selected = panels[if forward {
+            (index + 1) % panels.len()
         } else {
-            (index + Panel::ALL.len() - 1) % Panel::ALL.len()
+            (index + panels.len() - 1) % panels.len()
         }];
     }
 
     fn move_selected(&mut self, placement: DropPlacement) {
         if !contains_panel(&self.tree, self.selected) {
-            if let Some(target) = Panel::ALL
+            if let Some(target) = panels_in_tree(&self.tree)
                 .into_iter()
-                .find(|panel| contains_panel(&self.tree, *panel))
+                .next()
             {
                 place_panel(&mut self.tree, self.selected, target, placement);
             }
             return;
         }
-        let current = self.pane_areas[self.selected.index()];
+        let current = self
+            .pane_areas
+            .get(&self.selected)
+            .copied()
+            .unwrap_or_default();
         let center = (
             i32::from(current.x) + i32::from(current.width) / 2,
             i32::from(current.y) + i32::from(current.height) / 2,
         );
-        let target = Panel::ALL
+        let target = panels_in_tree(&self.tree)
             .into_iter()
-            .filter(|panel| *panel != self.selected && contains_panel(&self.tree, *panel))
+            .filter(|panel| *panel != self.selected)
             .filter_map(|panel| {
-                let area = self.pane_areas[panel.index()];
+                let area = self.pane_areas.get(&panel).copied().unwrap_or_default();
                 if area.is_empty() {
                     return None;
                 }
@@ -1335,7 +1681,7 @@ fn drop_placement(area: Rect, x: u16, y: u16) -> DropPlacement {
     }
 }
 
-fn contains_panel(node: &Node, panel: Panel) -> bool {
+fn contains_panel(node: &Node, panel: PanelId) -> bool {
     match node {
         Node::Pane(found) => *found == panel,
         Node::Split { children, .. } => children
@@ -1344,7 +1690,7 @@ fn contains_panel(node: &Node, panel: Panel) -> bool {
     }
 }
 
-fn without_panel(node: Node, panel: Panel) -> Option<Node> {
+fn without_panel(node: Node, panel: PanelId) -> Option<Node> {
     match node {
         Node::Pane(found) => (found != panel).then_some(Node::Pane(found)),
         Node::Split { axis, children } => {
@@ -1366,8 +1712,8 @@ fn without_panel(node: Node, panel: Panel) -> Option<Node> {
     }
 }
 
-fn remove_panel(node: &mut Node, panel: Panel) -> bool {
-    if panel == Panel::Main || !contains_panel(node, panel) {
+fn remove_panel(node: &mut Node, panel: PanelId) -> bool {
+    if panel == PanelId::Main || !contains_panel(node, panel) {
         return false;
     }
     let Some(updated) = without_panel(node.clone(), panel) else {
@@ -1377,7 +1723,12 @@ fn remove_panel(node: &mut Node, panel: Panel) -> bool {
     true
 }
 
-fn place_panel(node: &mut Node, source: Panel, target: Panel, placement: DropPlacement) -> bool {
+fn place_panel(
+    node: &mut Node,
+    source: PanelId,
+    target: PanelId,
+    placement: DropPlacement,
+) -> bool {
     if source == target || !contains_panel(node, target) {
         return false;
     }
@@ -1407,7 +1758,7 @@ fn place_panel(node: &mut Node, source: Panel, target: Panel, placement: DropPla
     true
 }
 
-fn swap_panel_nodes(node: &mut Node, first: Panel, second: Panel) {
+fn swap_panel_nodes(node: &mut Node, first: PanelId, second: PanelId) {
     match node {
         Node::Pane(panel) => {
             if *panel == first {
@@ -1424,7 +1775,12 @@ fn swap_panel_nodes(node: &mut Node, first: Panel, second: Panel) {
     }
 }
 
-fn replace_target(node: &mut Node, target: Panel, source: Panel, placement: DropPlacement) -> bool {
+fn replace_target(
+    node: &mut Node,
+    target: PanelId,
+    source: PanelId,
+    placement: DropPlacement,
+) -> bool {
     match node {
         Node::Pane(panel) if *panel == target => {
             let (axis, source_first) = match placement {
@@ -1581,11 +1937,14 @@ mod mikodex_panel_layout_tests {
         )
         .expect("valid layout");
 
-        assert_eq!(layout.agent_command_center, Rect::new(0, 0, 20, 41));
-        assert_eq!(layout.main, Rect::new(21, 0, 59, 27));
-        assert_eq!(layout.side_session, Rect::new(21, 28, 59, 13));
-        assert_eq!(layout.command_list, Rect::new(81, 0, 20, 41));
-        assert_eq!(layout.separator_count, 3);
+        assert_eq!(
+            layout.area(PanelId::AgentCommandCenter),
+            Rect::new(0, 0, 20, 41)
+        );
+        assert_eq!(layout.area(PanelId::Main), Rect::new(21, 0, 59, 27));
+        assert_eq!(layout.area(PanelId::SideSession), Rect::new(21, 28, 59, 13));
+        assert_eq!(layout.area(PanelId::CommandList), Rect::new(81, 0, 20, 41));
+        assert_eq!(layout.separators.len(), 3);
     }
 
     #[test]
@@ -1593,16 +1952,19 @@ mod mikodex_panel_layout_tests {
         let area = Rect::new(0, 0, 80, 20);
         let expression = "columns(agent-command-center,rows(main,side-session),command-list)";
         let collapsed = resolve(expression, area, false, true, false).expect("valid layout");
-        assert_eq!(collapsed.agent_command_center, Rect::default());
-        assert_eq!(collapsed.side_session, Rect::default());
-        assert_eq!(collapsed.main, Rect::new(0, 0, 40, 20));
-        assert_eq!(collapsed.command_list, Rect::new(41, 0, 39, 20));
-        assert_eq!(collapsed.separator_count, 1);
+        assert_eq!(collapsed.area(PanelId::AgentCommandCenter), Rect::default());
+        assert_eq!(collapsed.area(PanelId::SideSession), Rect::default());
+        assert_eq!(collapsed.area(PanelId::Main), Rect::new(0, 0, 40, 20));
+        assert_eq!(
+            collapsed.area(PanelId::CommandList),
+            Rect::new(41, 0, 39, 20)
+        );
+        assert_eq!(collapsed.separators.len(), 1);
 
         let restored = resolve(expression, area, true, true, true).expect("valid layout");
-        assert!(!restored.agent_command_center.is_empty());
-        assert!(!restored.side_session.is_empty());
-        assert!(!restored.command_list.is_empty());
+        assert!(!restored.area(PanelId::AgentCommandCenter).is_empty());
+        assert!(!restored.area(PanelId::SideSession).is_empty());
+        assert!(!restored.area(PanelId::CommandList).is_empty());
     }
 
     #[test]
@@ -1610,8 +1972,8 @@ mod mikodex_panel_layout_tests {
         let mut tree = parse(DEFAULT_LAYOUT_EXPRESSION).expect("default layout");
         assert!(place_panel(
             &mut tree,
-            Panel::SideSession,
-            Panel::Main,
+            PanelId::SideSession,
+            PanelId::Main,
             DropPlacement::Bottom,
         ));
         assert_eq!(
@@ -1632,16 +1994,14 @@ mod mikodex_panel_layout_tests {
             true,
         )
         .expect("initial preview");
-        editor.pane_areas = [
-            initial.main,
-            initial.agent_command_center,
-            initial.command_list,
-            initial.side_session,
-        ];
+        editor.apply_resolved_layout(initial);
 
         editor.handle_mouse(MouseEventKind::Down(MouseButton::Left), 5, 5);
         editor.handle_mouse(MouseEventKind::Drag(MouseButton::Left), 50, 29);
-        assert_eq!(editor.drop_hint, Some((Panel::Main, DropPlacement::Bottom)));
+        assert_eq!(
+            editor.drop_hint,
+            Some((PanelId::Main, DropPlacement::Bottom))
+        );
         editor.handle_mouse(MouseEventKind::Up(MouseButton::Left), 50, 29);
         assert_eq!(
             format_node(&editor.tree),
@@ -1656,15 +2016,9 @@ mod mikodex_panel_layout_tests {
             true,
         )
         .expect("arranged preview");
-        editor.pane_areas = [
-            arranged.main,
-            arranged.agent_command_center,
-            arranged.command_list,
-            arranged.side_session,
-        ];
-        editor.separators = arranged.separators;
-        editor.separator_count = arranged.separator_count;
-        let divider = editor.separators[..editor.separator_count]
+        editor.apply_resolved_layout(arranged);
+        let divider = editor
+            .separators
             .iter()
             .copied()
             .find(|separator| separator.axis == Axis::Columns)
@@ -1688,8 +2042,8 @@ mod mikodex_panel_layout_tests {
             true,
         )
         .expect("resized preview");
-        assert_eq!(resized.command_list.x, 61);
-        assert_eq!(resized.command_list.width, 40);
+        assert_eq!(resized.area(PanelId::CommandList).x, 61);
+        assert_eq!(resized.area(PanelId::CommandList).width, 40);
     }
 
     #[test]
@@ -1697,16 +2051,16 @@ mod mikodex_panel_layout_tests {
         let mut tree = parse(DEFAULT_LAYOUT_EXPRESSION).expect("default layout");
         assert!(place_panel(
             &mut tree,
-            Panel::AgentCommandCenter,
-            Panel::Main,
+            PanelId::AgentCommandCenter,
+            PanelId::Main,
             DropPlacement::Swap,
         ));
         assert_eq!(
             format_node(&tree),
             "columns(main,agent-command-center,command-list)"
         );
-        assert!(!remove_panel(&mut tree, Panel::Main));
-        assert!(remove_panel(&mut tree, Panel::AgentCommandCenter));
+        assert!(!remove_panel(&mut tree, PanelId::Main));
+        assert!(remove_panel(&mut tree, PanelId::AgentCommandCenter));
         assert_eq!(
             normalize(&format_node(&tree)).expect("main remains valid"),
             "v1:columns(main,command-list)"
@@ -1720,9 +2074,9 @@ mod mikodex_panel_layout_tests {
         let initial = resolve(&format_node(&tree), area, true, true, true).expect("resolved");
         assert!(resize_divider(&mut tree, area, initial.separators[0], 10,));
         let resized = resolve(&format_node(&tree), area, true, true, true).expect("resized");
-        assert_eq!(resized.main.width, 60);
-        assert_eq!(resized.command_list.x, 61);
-        assert_eq!(resized.command_list.width, 40);
+        assert_eq!(resized.area(PanelId::Main).width, 60);
+        assert_eq!(resized.area(PanelId::CommandList).x, 61);
+        assert_eq!(resized.area(PanelId::CommandList).width, 40);
     }
 
     #[test]
@@ -1730,7 +2084,7 @@ mod mikodex_panel_layout_tests {
         let expression = "columns(agent-command-center,main,command-list)";
         let area = Rect::new(0, 0, 101, 20);
         let initial = resolve(expression, area, false, true, false).expect("resolved layout");
-        assert_eq!(initial.separator_count, 1);
+        assert_eq!(initial.separators.len(), 1);
         let separator = initial.separators[0];
         assert_eq!(separator.first_child_index, 1);
         assert_eq!(separator.second_child_index, 2);
@@ -1742,16 +2096,19 @@ mod mikodex_panel_layout_tests {
                 .expect("separator resizes");
         let resized = resolve(&resized_expression, area, false, true, false)
             .expect("resized layout resolves");
-        assert_eq!(resized.main.width, 60);
-        assert_eq!(resized.command_list.x, 61);
-        assert_eq!(resized.command_list.width, 40);
+        assert_eq!(resized.area(PanelId::Main).width, 60);
+        assert_eq!(resized.area(PanelId::CommandList).x, 61);
+        assert_eq!(resized.area(PanelId::CommandList).width, 40);
 
         let original_all = resolve(expression, area, true, true, false)
             .expect("original layout resolves with all panels visible");
         let restored = resolve(&resized_expression, area, true, true, false)
             .expect("resized layout resolves with all panels visible");
-        assert!(restored.main.width > original_all.main.width);
-        assert!(restored.command_list.width < original_all.command_list.width);
+        assert!(restored.area(PanelId::Main).width > original_all.area(PanelId::Main).width);
+        assert!(
+            restored.area(PanelId::CommandList).width
+                < original_all.area(PanelId::CommandList).width
+        );
     }
 
     #[test]
@@ -1759,7 +2116,7 @@ mod mikodex_panel_layout_tests {
         let expression = "columns(agent-command-center,rows(main,side-session))";
         let area = Rect::new(0, 0, 80, 41);
         let initial = resolve(expression, area, false, false, true).expect("resolved layout");
-        assert_eq!(initial.separator_count, 1);
+        assert_eq!(initial.separators.len(), 1);
         let separator = initial.separators[0];
         assert_eq!(separator.axis, Axis::Rows);
         assert_eq!(separator.path_len, 1);
@@ -1771,9 +2128,9 @@ mod mikodex_panel_layout_tests {
                 .expect("nested separator resizes");
         let resized = resolve(&resized_expression, area, false, false, true)
             .expect("resized layout resolves");
-        assert_eq!(resized.main.height, 25);
-        assert_eq!(resized.side_session.y, 26);
-        assert_eq!(resized.side_session.height, 15);
+        assert_eq!(resized.area(PanelId::Main).height, 25);
+        assert_eq!(resized.area(PanelId::SideSession).y, 26);
+        assert_eq!(resized.area(PanelId::SideSession).height, 15);
     }
 
     #[test]
@@ -1781,8 +2138,8 @@ mod mikodex_panel_layout_tests {
         let mut saved = PanelLayoutEditor::new(None, false);
         assert!(place_panel(
             &mut saved.tree,
-            Panel::SideSession,
-            Panel::Main,
+            PanelId::SideSession,
+            PanelId::Main,
             DropPlacement::Bottom,
         ));
         saved.save();
@@ -1817,7 +2174,7 @@ mod mikodex_panel_layout_tests {
         let mut buffer = Buffer::empty(area);
         draw_separators(
             &mut buffer,
-            &layout.separators[..layout.separator_count],
+            &layout.separators[..layout.separators.len()],
             Style::default(),
         );
         assert_eq!(buffer[(50, 20)].symbol(), "\u{253c}");
@@ -1833,10 +2190,122 @@ mod mikodex_panel_layout_tests {
         let mut tee_buffer = Buffer::empty(area);
         draw_separators(
             &mut tee_buffer,
-            &tee_layout.separators[..tee_layout.separator_count],
+            &tee_layout.separators[..tee_layout.separators.len()],
             Style::default(),
         );
         assert_eq!(tee_buffer[(20, 20)].symbol(), "\u{251c}");
         assert_eq!(tee_buffer[(80, 20)].symbol(), "\u{2524}");
+    }
+    #[test]
+    fn mikodex_panel_focus_is_exclusive_and_tracks_active_conversation() {
+        let mut focus = PanelFocus::default();
+        assert_eq!(focus.focused_panel(PanelId::Main), PanelId::Main);
+
+        focus.focus(PanelId::AgentCommandCenter);
+        assert_eq!(
+            focus.focused_panel(PanelId::SideSession),
+            PanelId::AgentCommandCenter
+        );
+        focus.focus(PanelId::CommandList);
+        assert_eq!(focus.focused_panel(PanelId::Main), PanelId::CommandList);
+
+        focus.clear(PanelId::AgentCommandCenter);
+        assert_eq!(focus.focused_panel(PanelId::Main), PanelId::CommandList);
+        focus.clear(PanelId::CommandList);
+        assert_eq!(
+            focus.focused_panel(PanelId::SideSession),
+            PanelId::SideSession
+        );
+    }
+
+    #[test]
+    fn mikodex_panel_registry_models_builtin_surfaces() {
+        let tree = parse("main").expect("valid test tree");
+        let registry = PanelRegistry::current(true, true, true, &tree);
+        assert_eq!(
+            registry.instance(PanelId::Main),
+            Some(PanelInstance {
+                id: PanelId::Main,
+                content: PanelContent::ActiveConversation,
+            })
+        );
+        assert_eq!(
+            registry.instance(PanelId::AgentCommandCenter),
+            Some(PanelInstance {
+                id: PanelId::AgentCommandCenter,
+                content: PanelContent::AgentCommandCenter,
+            })
+        );
+        assert_eq!(
+            registry.instance(PanelId::CommandList),
+            Some(PanelInstance {
+                id: PanelId::CommandList,
+                content: PanelContent::CommandList,
+            })
+        );
+        assert_eq!(
+            registry.instance(PanelId::SideSession),
+            Some(PanelInstance {
+                id: PanelId::SideSession,
+                content: PanelContent::PairedSideConversation,
+            })
+        );
+
+        let main_only = PanelRegistry::current(false, false, false, &tree);
+        assert!(main_only.instance(PanelId::Main).is_some());
+        assert!(main_only.instance(PanelId::AgentCommandCenter).is_none());
+        assert!(main_only.instance(PanelId::CommandList).is_none());
+        assert!(main_only.instance(PanelId::SideSession).is_none());
+    }
+
+    #[test]
+    fn mikodex_dynamic_panel_ids_round_trip_and_resolve() {
+        let thread_id = ThreadId::from_string("00000000-0000-0000-0000-000000000501")
+            .expect("valid thread id");
+        let expression = format!("rows(main,session-{thread_id},empty-3,terminal-2)");
+        let normalized = normalize(&expression).expect("dynamic panel names normalize");
+        assert_eq!(normalized, format!("v1:{expression}"));
+        let resolved = resolve(
+            &normalized,
+            Rect::new(0, 0, 120, 40),
+            false,
+            false,
+            false,
+        )
+        .expect("dynamic panels resolve");
+        assert!(resolved.has_panel(PanelId::Session(thread_id)));
+        assert!(resolved.has_panel(PanelId::Empty(3)));
+        assert!(resolved.has_panel(PanelId::Terminal(2)));
+    }
+
+    #[test]
+    fn mikodex_panel_addition_appends_a_stable_dynamic_panel() {
+        let expression = append_panel(Some("columns(main,command-list)"), NewPanelKind::Empty)
+            .expect("append empty panel");
+        assert!(expression.contains("empty-1"));
+        let expression = append_panel(Some(&expression), NewPanelKind::Terminal)
+            .expect("append terminal panel");
+        assert!(expression.contains("terminal-1"));
+    }
+
+    #[test]
+    fn mikodex_resolved_layout_stores_areas_by_panel_id() {
+        let main = Rect::new(0, 0, 40, 20);
+        let command_list = Rect::new(41, 0, 20, 20);
+        let mut layout = ResolvedLayout::from_areas([
+            (PanelId::Main, main),
+            (PanelId::CommandList, command_list),
+        ]);
+
+        assert_eq!(layout.area(PanelId::Main), main);
+        assert_eq!(layout.area(PanelId::CommandList), command_list);
+        assert!(!layout.has_panel(PanelId::AgentCommandCenter));
+        assert_eq!(layout.area(PanelId::AgentCommandCenter), Rect::default());
+
+        layout.set_panel_area(PanelId::Main, Rect::new(0, 0, 30, 20));
+        assert_eq!(layout.panels.len(), 2);
+        assert_eq!(layout.area(PanelId::Main), Rect::new(0, 0, 30, 20));
+        layout.set_panel_area(PanelId::SideSession, Rect::default());
+        assert!(!layout.has_panel(PanelId::SideSession));
     }
 }

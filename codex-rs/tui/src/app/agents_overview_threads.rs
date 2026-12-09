@@ -282,11 +282,11 @@ impl App {
         &mut self,
         app_server: &AppServerSession,
     ) {
-        if !self.agents_overview.sidebar_focused
+        if !self.is_panel_focused(crate::app::panel_layout::PanelId::AgentCommandCenter)
             && self
-            .chat_widget
-            .selected_index_for_present_view(AGENTS_OVERVIEW_VIEW_ID)
-            .is_none()
+                .chat_widget
+                .selected_index_for_present_view(AGENTS_OVERVIEW_VIEW_ID)
+                .is_none()
         {
             return;
         }
@@ -331,7 +331,8 @@ impl App {
             return;
         }
         let visible = self.overview_selected_index().is_some();
-        let sidebar_focused = self.agents_overview.sidebar_focused;
+        let center_panel_focused =
+            self.is_panel_focused(crate::app::panel_layout::PanelId::AgentCommandCenter);
         let overview = &mut self.agents_overview;
         let initialized = overview.initialized.contains(&backend_id);
         let source_has_more = overview
@@ -339,11 +340,11 @@ impl App {
             .get(&backend_id)
             .is_none_or(AgentsOverviewDiscovery::has_more);
         let visible = visible
-            || sidebar_focused
+            || center_panel_focused
             || self
-            .chat_widget
-            .selected_index_for_present_view(AGENTS_OVERVIEW_VIEW_ID)
-            .is_some();
+                .chat_widget
+                .selected_index_for_present_view(AGENTS_OVERVIEW_VIEW_ID)
+                .is_some();
         if !visible && initialized {
             return;
         }

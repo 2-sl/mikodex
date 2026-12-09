@@ -266,17 +266,18 @@ impl App {
         let viewport = tui.terminal.viewport_area;
         let Some(dock) = agents_overview_dock::layout(self, viewport) else {
             if !self.local_settings.tui.sidebar.agent_command_center {
-                self.agents_overview.sidebar_focused = false;
+                self.clear_panel_focus(crate::app::panel_layout::PanelId::AgentCommandCenter);
             }
-            self.agents_overview.command_reference_focused = false;
+            self.clear_panel_focus(crate::app::panel_layout::PanelId::CommandList);
             return false;
         };
-        let agent_command_center_available = !dock.sidebar.is_empty();
+        let agent_command_center_available = !dock
+            .area(super::panel_layout::PanelId::AgentCommandCenter)
+            .is_empty();
         if !agent_command_center_available {
-            self.agents_overview.sidebar_focused = false;
+            self.clear_panel_focus(crate::app::panel_layout::PanelId::AgentCommandCenter);
         }
-        if !self.agents_overview.sidebar_focused
-            && !self.agents_overview.command_reference_focused
+        if self.conversation_panel_has_focus()
             && (!self.chat_widget.composer_text_with_pending().is_empty()
                 || self.transcript_view.has_active_interaction()
                 || self.backtrack.overlay_preview_active)
@@ -287,38 +288,39 @@ impl App {
             return true;
         }
 
-        let command_reference_available = !dock.command_reference.is_empty();
+        let command_reference_available = !dock
+            .area(super::panel_layout::PanelId::CommandList)
+            .is_empty();
         let side_child = self.switchable_side_child();
-        let side_available = side_child.is_some()
-            && side_pane::layout(self, tui, viewport).is_some();
-        let on_side_conversation = side_child
-            .is_some_and(|id| self.current_displayed_thread_id() == Some(id));
+        let side_available =
+            side_child.is_some() && side_pane::layout(self, tui, viewport).is_some();
+        let on_side_conversation =
+            side_child.is_some_and(|id| self.current_displayed_thread_id() == Some(id));
         let mut changed = false;
         let mut toggle_side = false;
 
-        if self.agents_overview.command_reference_focused {
+        if self.is_panel_focused(crate::app::panel_layout::PanelId::CommandList) {
             if direction < 0 {
-                self.agents_overview.command_reference_focused = false;
+                self.clear_panel_focus(crate::app::panel_layout::PanelId::CommandList);
                 changed = true;
             }
-        } else if self.agents_overview.sidebar_focused {
+        } else if self.is_panel_focused(crate::app::panel_layout::PanelId::AgentCommandCenter) {
             if direction > 0 {
                 toggle_side = on_side_conversation;
-                self.agents_overview.sidebar_focused = false;
-                self.agents_overview.command_reference_focused = false;
+                self.clear_focused_panel();
                 changed = true;
             }
         } else if on_side_conversation {
             if direction < 0 {
                 toggle_side = true;
             } else if command_reference_available {
-                self.agents_overview.command_reference_focused = true;
+                self.focus_panel(crate::app::panel_layout::PanelId::CommandList);
                 changed = true;
             }
         } else if direction < 0 {
             if agent_command_center_available {
-                self.agents_overview.sidebar_focused = true;
-                self.agents_overview.command_reference_focused = false;
+                self.focus_panel(crate::app::panel_layout::PanelId::AgentCommandCenter);
+                self.clear_panel_focus(crate::app::panel_layout::PanelId::CommandList);
                 changed = true;
             } else if !self.local_settings.tui.sidebar.agent_command_center {
                 self.cancel_pending_key_chord();
@@ -334,7 +336,7 @@ impl App {
         } else if side_available {
             toggle_side = true;
         } else if command_reference_available {
-            self.agents_overview.command_reference_focused = true;
+            self.focus_panel(crate::app::panel_layout::PanelId::CommandList);
             changed = true;
         }
 

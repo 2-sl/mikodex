@@ -356,7 +356,7 @@ impl App {
                 .chat_widget
                 .selected_index_for_active_view(agents_overview::AGENTS_OVERVIEW_VIEW_ID)
                 .is_some()
-                || self.agents_overview.sidebar_focused
+                || self.is_panel_focused(crate::app::panel_layout::PanelId::AgentCommandCenter)
                 || (self.current_displayed_thread_id().is_none()
                     && self.overview_selected_index().is_some())
             {

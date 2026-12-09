@@ -166,10 +166,8 @@ pub(super) struct AgentsOverviewState {
     pub(super) visible_thread_ids: Vec<ThreadId>,
     /// The persistent left-rail view, separate from the chat widget's full-screen view stack.
     pub(super) sidebar_view: Option<AgentsOverviewView>,
-    /// Keyboard focus belongs to the command-center rail while its list is being operated.
-    pub(super) sidebar_focused: bool,
-    /// Keyboard focus belongs to the slash-command reference rail.
-    pub(super) command_reference_focused: bool,
+    /// Focus for dock panels; conversation focus follows the active session.
+    pub(super) panel_focus: super::panel_layout::PanelFocus,
     /// First slash-command entry shown by the right reference rail.
     pub(super) command_reference_scroll: usize,
     /// One-shot successor selected before a removal invalidates the displayed rows.
@@ -294,6 +292,40 @@ impl App {
             }
         }
 
+        if matches!(mouse.kind, MouseEventKind::ScrollUp | MouseEventKind::ScrollDown) {
+            let point = (mouse.column, mouse.row).into();
+            let workspace_contains = self.agents_overview.workspace.is_open()
+                && self
+                    .workspace_areas(viewport)
+                    .0
+                    .is_some_and(|area| area.contains(point));
+            let docked_center_contains = super::agents_overview_dock::layout(self, viewport)
+                .is_some_and(|dock| {
+                    dock.area(super::panel_layout::PanelId::AgentCommandCenter)
+                        .contains(point)
+                });
+            let full_screen_center_is_open = self
+                .chat_widget
+                .selected_index_for_present_view(AGENTS_OVERVIEW_VIEW_ID)
+                .is_some();
+            if workspace_contains || docked_center_contains || full_screen_center_is_open {
+                let scrolled = {
+                    let mut state = self
+                        .agents_overview
+                        .view_state
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    AgentsOverviewView::scroll_mouse_state(&mut state, mouse)
+                };
+                if scrolled {
+                    tui.frame_requester().schedule_frame();
+                }
+                // Keep wheel input inside the visible center from scrolling the transcript
+                // behind it, even when the center has reached either end.
+                return true;
+            }
+        }
+
         if mouse.kind != MouseEventKind::Down(MouseButton::Left) {
             return false;
         }
@@ -359,9 +391,9 @@ impl App {
 
     pub(super) fn open_agents_overview(&mut self, app_server: &AppServerSession) {
         self.cancel_pending_key_chord();
-        self.agents_overview.command_reference_focused = false;
+        self.clear_panel_focus(crate::app::panel_layout::PanelId::CommandList);
         if self.local_settings.tui.sidebar.agent_command_center {
-            self.agents_overview.sidebar_focused = true;
+            self.focus_panel(crate::app::panel_layout::PanelId::AgentCommandCenter);
             self.ensure_agents_overview_sidebar_view();
             if let Some(view) = self.agents_overview.sidebar_view.as_mut() {
                 view.set_docked_focus(true);
@@ -405,8 +437,7 @@ impl App {
     }
 
     fn open_agents_overview_full_screen(&mut self) {
-        self.agents_overview.sidebar_focused = false;
-        self.agents_overview.command_reference_focused = false;
+        self.clear_focused_panel();
         if let Some(view) = self.agents_overview.sidebar_view.as_mut() {
             view.set_docked_focus(false);
         }
@@ -806,7 +837,7 @@ impl App {
             .and_then(|index| self.agents_overview.visible_thread_ids.get(index).copied());
         self.agents_overview.sidebar_view = Some(view);
         if (previous_thread_id.is_none() || previous_thread_id != next_thread_id)
-            && (self.agents_overview.sidebar_focused
+            && (self.is_panel_focused(crate::app::panel_layout::PanelId::AgentCommandCenter)
                 || self
                     .chat_widget
                     .selected_index_for_active_view(AGENTS_OVERVIEW_VIEW_ID)
@@ -1023,7 +1054,9 @@ impl App {
             Arc::clone(&self.agents_overview.view_state),
         );
         let pins = &self.agents_overview.pins_by_backend;
-        view.set_docked_focus(self.agents_overview.sidebar_focused);
+        view.set_docked_focus(
+            self.is_panel_focused(crate::app::panel_layout::PanelId::AgentCommandCenter),
+        );
         view.pinned_thread_ranks = pins.values().any(Option::is_some).then(|| {
             pins.values()
                 .flatten()

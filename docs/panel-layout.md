@@ -1,54 +1,81 @@
-# Custom panel layout
+# Custom panel layouts
 
-Mikodex can arrange the main conversation, Agent Command Center, command list, and an open side session in a recursive tree of rectangular splits. Each split divides its available rectangle into columns (side by side) or rows (top to bottom). A panel occupies one rectangle; the tree supports mixed and nested directions, including layouts that look like grids.
+Mikodex arranges panel instances in a recursive tree of rectangular splits. Each split divides its area into columns (side by side) or rows (top to bottom). Nested splits can form mixed layouts and grids. The built-in panels remain the Agent Command Center, main conversation, command list, and paired side conversation. A layout can also contain additional session viewers, empty panels, and interactive shell terminals.
 
-The default remains the existing layout: Agent Command Center on the left, conversation in the middle, command list on the right when the terminal is at least 120 columns wide. Side sessions keep their existing split until a custom tree includes `side-session`.
+The default remains the existing layout: Agent Command Center on the left, conversation in the middle, and command list on the right when the terminal is at least 120 columns wide. The paired side conversation keeps its existing split until a custom tree includes `side-session`.
 
 ## Commands
 
-- `/layout` prints the active expression and available panel names.
+- `/layout` prints the active expression and the layout commands.
 - `/layout edit` opens the visual layout editor.
+- `/layout add empty` adds an empty panel.
+- `/layout add terminal` adds an interactive shell panel.
+- `/layout add session <thread-id>` adds a read-only snapshot of a saved session.
 - `/layout set <expression>` validates, saves, and applies a layout immediately.
 - `/layout reset` returns to the default layout.
 
-When no custom expression is set, the existing dock width settings remain in effect. The saved expression is stored as a versioned `v1:` string in `tui.sidebar.layout` under `[tui.sidebar]` in the user configuration. `/layout set` accepts the expression with or without the `v1:` prefix; `/layout` displays the expression without that storage prefix. Changes made by `/layout` persist across launches. `/sidebar agent-command-center|acc on|off` and `/sidebar command-list|cl on|off` continue to control whether those panels are available; a disabled or unavailable optional panel is removed from the active tree and its space is reallocated. A side-session leaf is active only while a paired side conversation is open. `main` must occur exactly once; no other panel may be repeated.
+Use `/layout add` before `/layout edit` to create a dynamic panel, then place and resize it in the editor. Select an optional panel and press `Delete` to remove it. The main conversation cannot be removed.
 
-## Expression syntax
+The saved expression is a versioned `v1:` string in `tui.sidebar.layout` under `[tui.sidebar]` in the user configuration. `/layout set` accepts expressions with or without the `v1:` prefix. Changes persist across launches. `/sidebar agent-command-center|acc on|off` and `/sidebar command-list|cl on|off` continue to control those built-in panels. If a built-in rail is disabled, it is projected out and its area is reallocated. Dynamic panels remain available. A side-session leaf is active only while a paired side conversation is open.
 
-Use `columns(...)` for a horizontal split and `rows(...)` for a vertical split. Nest either function to create any rectangular tree. Panel names are `main`, `agent-command-center` (`acc`), `command-list` (`cl`), and `side-session` (`side`). Add `:weight` after any child to set its relative size. Weights are positive integers from 1 through 1000; omitted weights are 1.
+## Panel types and expression syntax
 
-For example, put the Agent Command Center and command list on the left and right, with the main conversation above a side session in the center:
+Use `columns(...)` for a horizontal split and `rows(...)` for a vertical split. Nest either function to create a rectangular tree. Panel names are:
+
+- `main`
+- `agent-command-center` (`acc`)
+- `command-list` (`cl`)
+- `side-session` (`side`)
+- `session-<thread-id>` for a read-only session snapshot
+- `empty-<id>` for an empty panel
+- `terminal-<id>` for a shell terminal
+
+`/layout add` assigns a numeric ID to empty and terminal panels. A session panel uses its thread ID. These IDs are stored in the layout expression. Add `:weight` after a child to set its relative size; weights are positive integers from 1 through 1000 and default to 1.
+
+A layout must include `main` exactly once and cannot repeat a panel ID. Layouts support up to 32 panels, 8 split levels, and 4096 expression bytes.
+
+For example, put the Agent Command Center and command list on the left and right, with the main conversation above the side session in the center:
 
 ```text
 /layout set columns(agent-command-center:1,rows(main:2,side-session:1):3,command-list:1)
 ```
 
-Put all panels in a row, giving the main conversation three times the width of each rail:
+Give the main conversation three times the width of each built-in rail:
 
 ```text
 /layout set columns(agent-command-center:1,main:3,command-list:1)
 ```
 
-Use a top command list, a main conversation on the left, and an Agent Command Center above the side session on the right:
+Use a top command list and place the Agent Command Center above the side session on the right:
 
 ```text
 /layout set columns(rows(main:3,command-list:1):3,rows(agent-command-center:1,side-session:1):1)
 ```
 
-A four-region grid can also be expressed as:
+The solver honors panel minimum sizes when the terminal has room and keeps the configured tree when it does not, so the layout can expand again after a resize.
 
-```text
-/layout set rows(columns(agent-command-center:1,main:3):2,columns(side-session:1,command-list:3):1)
-```
+## Rendering, focus, and interaction
 
-Weights are relative within each split. For example, `rows(main:2,side-session:1)` gives the main conversation roughly twice the height of the side session. The solver honors panel minimum sizes when the terminal has enough room, and keeps the configured tree when it does not so it can expand again after a resize.
+One resolved tree supplies panel rectangles to the renderers, mouse hit testing, and keyboard focus. Separators use Unicode box drawing and join where horizontal and vertical splits cross. Panels keep their own state while the focused panel receives input.
 
-## Rendering and interaction
+A session panel loads a read-only transcript snapshot from the selected thread and can be scrolled with the mouse wheel. Mikodex has one live chat composer, so a session viewer does not send prompts to that thread. The main conversation remains the editable chat.
 
-One resolved tree supplies panel rectangles to the dock renderer and, for side sessions, the retained transcript renderer. Separators use Unicode box drawing and join where horizontal and vertical splits cross. Panels keep their own existing content and input handling; clicking a visible panel gives it focus. The existing drag and keyboard resize controls continue to apply to the default dock and side-session splits.
+A terminal panel starts the platform's interactive shell in the current working directory. It uses a PTY, accepts regular keyboard input and paste, and resizes with its panel. Click another panel to move focus; press `Ctrl+Shift+Tab` in the terminal to return focus to the main conversation. Removing a terminal panel stops its shell process.
 
-Run `/layout edit` to open the full-screen visual editor. Its preview shows the saved tree. Drag a pane toward the left, right, top, or bottom edge of another pane to split that region; drop near the center to swap two existing panes. The target pane border turns green and its title shows the resulting placement. Drag a divider to change relative sizes. Drag an optional pane from the palette into the preview to add it, or drag a pane into the palette to remove it. The main conversation cannot be removed.
+An empty panel is a blank placeholder that can be used while arranging a workspace. Its content can be replaced by adding another panel and editing the layout.
 
-Click **Save** or press `Enter` to save the preview to `tui.sidebar.layout`; **Cancel** or `Esc` discards the edits. **Reset to default** or `R` clears the custom layout. `Tab` and `Shift+Tab` select panes, and the arrow keys move the selected pane to the nearest pane in that direction. `Delete` removes the selected optional pane. These keyboard controls are available when terminal mouse input is unavailable.
+Run `/layout edit` to open the full-screen visual editor. Drag a pane toward the left, right, top, or bottom edge of another pane to split that region; drop near the center to swap two panes. Drag a divider to change relative sizes. Drag an optional built-in pane from the palette into the preview to add it, or drag a pane into the palette to remove it. Dynamic panels created with `/layout add` appear in the preview and can be moved or deleted there.
+
+Click **Save** or press `Enter` to save the preview; **Cancel** or `Esc` discards the edits. **Reset to default** or `R` clears the custom layout. `Tab` and `Shift+Tab` select panels, the arrow keys move the selected panel toward the nearest panel in that direction, and `Delete` removes the selected optional panel.
 
 The layout is a rectangular split tree. It does not support one panel spanning separated regions or floating panels.
+
+## Panel abstraction design and implementation
+
+`PanelId` identifies a built-in panel or a dynamic instance. Dynamic identities encode either a thread ID, an empty-panel number, or a terminal number. `PanelContent` selects the active conversation, paired side conversation, Agent Command Center, command list, session snapshot, empty placeholder, or terminal runtime. A resolved layout contains a list of `(PanelId, Rect)` placements and separators; geometry is not stored in fixed fields for each panel.
+
+Rendering, hit testing, resizing, and focus resolve through panel IDs and then delegate to the matching content handler. The existing main and paired side conversation paths retain their original ownership and task relationships. A session viewer reads a thread snapshot and does not create or change parent-child metadata. Each PTY terminal owns a process handle, screen parser, input route, and panel-sized viewport; the process is dropped when its panel is removed or the app exits.
+
+The `v1:` expression format, default layout, sidebar toggles, side-session pairing, editor workflow, and existing built-in panel behaviors remain compatible. Mikodex TUI regression tests cover dynamic ID round trips and layout creation alongside the existing panel tests.
+
+Multiple session snapshots can be shown at once, but only the main chat is writable. Floating panels, spanning panels, and separate editable composers per session are not part of this implementation.

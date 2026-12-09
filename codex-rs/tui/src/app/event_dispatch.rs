@@ -790,8 +790,7 @@ impl App {
                 crate::boxed_future!(self.implement_plan_in_fresh_session(tui, app_server, plan)).await?;
             }
             AppEvent::OpenResumePicker => {
-                self.agents_overview.sidebar_focused = false;
-                self.agents_overview.command_reference_focused = false;
+                self.clear_focused_panel();
                 self.pending_open_resume_picker = true;
             }
             AppEvent::OpenExternalAgentConfigMigration => {
@@ -1501,7 +1500,7 @@ impl App {
                     && (self.agents_overview.threads.iter().any(|(id, thread)| {
                         (mode == ExitMode::Immediate
                             || Some(*id) != self.current_displayed_thread_id()
-                            || self.agents_overview.sidebar_focused
+                            || self.is_panel_focused(crate::app::panel_layout::PanelId::AgentCommandCenter)
                             || self.chat_widget.active_view_is(AGENTS_OVERVIEW_VIEW_ID))
                             && matches!(thread.as_ref().map(|t| &t.status), Some(ThreadStatus::Active { .. }))
                     }) || self.running_side_thread_id().await.is_some()) =>
@@ -3681,8 +3680,7 @@ impl App {
             AppEvent::SelectAgentsOverviewThread { thread_id }
                 if self.agents_overview.pending_archives.contains_key(&thread_id) => {}
             AppEvent::SelectAgentsOverviewThread { thread_id } => {
-                self.agents_overview.sidebar_focused = false;
-                self.agents_overview.command_reference_focused = false;
+                self.clear_focused_panel();
                 match self
                     .select_agents_overview_thread(tui, app_server, thread_id)
                     .await?
@@ -3739,8 +3737,7 @@ impl App {
                 if matches!(&control, Ok(AppRunControl::Continue))
                     && self.current_displayed_thread_id() == Some(thread_id)
                 {
-                    self.agents_overview.sidebar_focused = false;
-                    self.agents_overview.command_reference_focused = false;
+                    self.clear_focused_panel();
                     if let Some(input) = self.chat_widget.capture_thread_input_state() {
                         self.agents_overview.input_states.insert(thread_id, input);
                     }
@@ -4447,6 +4444,45 @@ impl App {
                 self.overlay = Some(Overlay::PanelLayoutEditor(editor));
                 tui.frame_requester().schedule_frame();
             }
+            AppEvent::LoadPanelSession(thread_id) => {
+                self.dynamic_panels.panel_session_loads.remove(&thread_id);
+                let history = crate::boxed_future!(app_server.read_thread_for_viewing(
+                    &self.config,
+                    &self.local_settings,
+                    thread_id,
+                ));
+                match history.await {
+                    Ok((thread, _)) => {
+                        let mut lines = crate::app::panel_layout::session_snapshot_lines(&thread.turns);
+                        if lines.is_empty() {
+                            lines.push("No readable messages in this session.".to_string());
+                        }
+                        self.dynamic_panels.panel_session_views.insert(thread_id, lines);
+                    }
+                    Err(error) => {
+                        self.dynamic_panels.panel_session_views.insert(
+                            thread_id,
+                            vec![format!("Could not load session history: {error}")],
+                        );
+                    }
+                }
+                tui.frame_requester().schedule_frame();
+            }
+            AppEvent::StartPanelTerminal(id) => {
+                crate::boxed_future!(self.start_panel_terminal(id, tui)).await;
+            }
+            AppEvent::PanelTerminalOutput { id, bytes } => {
+                if let Some(terminal) = self.dynamic_panels.panel_terminals.get_mut(&id) {
+                    terminal.process_output(&bytes);
+                    tui.frame_requester().schedule_frame();
+                }
+            }
+            AppEvent::PanelTerminalExited { id, code } => {
+                if let Some(terminal) = self.dynamic_panels.panel_terminals.get_mut(&id) {
+                    terminal.set_exit_code(code);
+                    tui.frame_requester().schedule_frame();
+                }
+            }
             AppEvent::UpdateTuiPreference(preference) => {
                 let saved_message = match &preference {
                     crate::app_event::TuiPreference::RenderTables(enabled) => format!(
@@ -4471,8 +4507,17 @@ impl App {
                         "Panel layout changed and saved.".to_string()
                     }
                 };
+                let panel_layout_changed = matches!(
+                    &preference,
+                    crate::app_event::TuiPreference::PanelLayout(_)
+                );
                 match self.persist_tui_preference(preference).await {
-                    Ok(()) => self.chat_widget.add_info_message(saved_message, /*hint*/ None),
+                    Ok(()) => {
+                        if panel_layout_changed {
+                            self.cleanup_custom_panels();
+                        }
+                        self.chat_widget.add_info_message(saved_message, /*hint*/ None)
+                    },
                     Err(error) => self.chat_widget.add_error_message(format!(
                         "Could not save TUI preference: {error}"
                     )),

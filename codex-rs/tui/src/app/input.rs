@@ -22,26 +22,24 @@ impl App {
         key_event: KeyEvent,
         activation_key: Option<KeyBinding>,
     ) -> bool {
-        if !self.agents_overview.sidebar_focused
+        if !self.is_panel_focused(crate::app::panel_layout::PanelId::AgentCommandCenter)
             || self.overlay.is_some()
             || !self.chat_widget.no_modal_or_popup_active()
         {
             return false;
         }
         let Some(view) = self.agents_overview.sidebar_view.as_mut() else {
-            self.agents_overview.sidebar_focused = false;
-            self.agents_overview.command_reference_focused = false;
+            self.clear_focused_panel();
             return false;
         };
         if view.handle_docked_key_event(key_event, activation_key) {
-            self.agents_overview.sidebar_focused = false;
-            self.agents_overview.command_reference_focused = false;
+            self.clear_focused_panel();
         }
         true
     }
 
     pub(super) fn handle_agents_overview_sidebar_paste(&mut self, pasted: String) -> bool {
-        if !self.agents_overview.sidebar_focused
+        if !self.is_panel_focused(crate::app::panel_layout::PanelId::AgentCommandCenter)
             || self.overlay.is_some()
             || !self.chat_widget.no_modal_or_popup_active()
         {
@@ -66,7 +64,7 @@ impl App {
             .chat_widget
             .selected_index_for_active_view(AGENTS_OVERVIEW_VIEW_ID)
             .is_some()
-            || self.agents_overview.sidebar_focused;
+            || self.is_panel_focused(crate::app::panel_layout::PanelId::AgentCommandCenter);
         let escape = KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE);
         let insert_escape = if overview_owns_input {
             let state = self
@@ -379,7 +377,9 @@ impl App {
             };
             return contexts.with_voice_toggle(&self.keymap);
         }
-        if self.agents_overview.sidebar_focused && self.chat_widget.no_modal_or_popup_active() {
+        if self.is_panel_focused(crate::app::panel_layout::PanelId::AgentCommandCenter)
+            && self.chat_widget.no_modal_or_popup_active()
+        {
             let contexts = self
                 .agents_overview
                 .sidebar_view
@@ -589,7 +589,7 @@ impl App {
         if self.chat_widget.fork_in_progress {
             return;
         }
-        if !self.agents_overview.sidebar_focused
+        if !self.is_panel_focused(crate::app::panel_layout::PanelId::AgentCommandCenter)
             && self.chat_widget.has_provider_error()
             && self.overlay.is_none()
             && self.chat_widget.no_modal_or_popup_active()
@@ -615,7 +615,8 @@ impl App {
                 _ => {}
             }
         }
-        if !self.agents_overview.sidebar_focused && self.chat_widget.is_read_only_view()
+        if !self.is_panel_focused(crate::app::panel_layout::PanelId::AgentCommandCenter)
+            && self.chat_widget.is_read_only_view()
             && self.overlay.is_none()
             && self.chat_widget.no_modal_or_popup_active()
             && key_event.kind == KeyEventKind::Press
@@ -686,7 +687,7 @@ impl App {
         // editing behavior for moving across words inside a draft.
         let allow_agent_word_motion_fallback = !self.enhanced_keys_supported
             && self.chat_widget.composer_text_with_pending().is_empty();
-        if !self.agents_overview.sidebar_focused
+        if !self.is_panel_focused(crate::app::panel_layout::PanelId::AgentCommandCenter)
             && self.overlay.is_none()
             && self.chat_widget.no_modal_or_popup_active()
             // Alt+Left/Right are also natural word-motion keys in the composer. Keep agent
@@ -703,7 +704,7 @@ impl App {
             }
             return;
         }
-        if !self.agents_overview.sidebar_focused
+        if !self.is_panel_focused(crate::app::panel_layout::PanelId::AgentCommandCenter)
             && self.overlay.is_none()
             && self.chat_widget.no_modal_or_popup_active()
             // Mirror the previous-agent rule above: empty drafts may use these keys for thread
@@ -792,7 +793,7 @@ impl App {
             }
         }
 
-        if !self.agents_overview.sidebar_focused
+        if !self.is_panel_focused(crate::app::panel_layout::PanelId::AgentCommandCenter)
             && side_return_shortcut_matches(key_event)
             && self
                 .maybe_return_from_side(tui, app_server, key_event)
@@ -845,7 +846,9 @@ impl App {
                 self.open_agents_overview(app_server);
                 return;
             }
-            if self.chat_widget.is_read_only_view() && !self.agents_overview.sidebar_focused {
+            if self.chat_widget.is_read_only_view()
+                && !self.is_panel_focused(crate::app::panel_layout::PanelId::AgentCommandCenter)
+            {
                 return;
             }
         }

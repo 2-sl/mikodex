@@ -30,7 +30,7 @@ impl App {
         title: Option<&'static str>,
         message: String,
     ) {
-        if self.agents_overview.sidebar_focused
+        if self.is_panel_focused(crate::app::panel_layout::PanelId::AgentCommandCenter)
             || self
                 .chat_widget
                 .selected_index_for_present_view(AGENTS_OVERVIEW_VIEW_ID)

@@ -2390,7 +2390,7 @@ impl App {
                     .sidebar
                     .agent_command_center = enabled;
                 if !enabled {
-                    self.agents_overview.sidebar_focused = false;
+                    self.clear_panel_focus(crate::app::panel_layout::PanelId::AgentCommandCenter);
                     if let Some(view) = self.agents_overview.sidebar_view.as_mut() {
                         view.set_docked_focus(false);
                     }
@@ -2403,7 +2403,7 @@ impl App {
                 self.local_settings.tui.sidebar.command_list = enabled;
                 self.chat_widget.local_settings.tui.sidebar.command_list = enabled;
                 if !enabled {
-                    self.agents_overview.command_reference_focused = false;
+                    self.clear_panel_focus(crate::app::panel_layout::PanelId::CommandList);
                     self.agents_overview_dock_drag = None;
                     self.custom_panel_layout_drag = None;
                     self.agents_overview_dock_resize = None;
@@ -2413,8 +2413,7 @@ impl App {
                 let layout = Some(layout);
                 self.local_settings.tui.sidebar.layout = layout.clone();
                 self.chat_widget.local_settings.tui.sidebar.layout = layout;
-                self.agents_overview.sidebar_focused = false;
-                self.agents_overview.command_reference_focused = false;
+                self.clear_focused_panel();
                 self.agents_overview_dock_drag = None;
                 self.custom_panel_layout_drag = None;
                 self.agents_overview_dock_resize = None;

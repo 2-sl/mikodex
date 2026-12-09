@@ -3,6 +3,7 @@
 use super::*;
 use crate::app::owned_transcript::tests::buffer_text;
 use assert_matches::assert_matches;
+use crossterm::event::KeyModifiers;
 use crossterm::event::MouseEvent;
 use crossterm::event::MouseEventKind::ScrollDown;
 use crossterm::event::MouseEventKind::ScrollUp;
@@ -815,6 +816,113 @@ async fn live_center_scrolls_task_details_without_scrolling_the_task_list() {
     let after_list_wheel = screen(&view, width, height);
     assert_ne!(after_list_wheel, before_list_wheel);
     assert!(after_list_wheel.contains("Activity detail 00"));
+}
+
+#[tokio::test]
+async fn mikodex_docked_center_routes_mouse_wheel_to_both_task_panels() -> anyhow::Result<()> {
+    let mut app = make_test_app().await;
+    app.local_settings.tui.sidebar.agent_command_center = true;
+    app.local_settings.tui.sidebar.command_list = false;
+    app.local_settings.tui.sidebar.layout = None;
+
+    let ids = (100..180).map(ThreadId::from_u128).collect::<Vec<_>>();
+    let threads = ids
+        .iter()
+        .enumerate()
+        .map(|(index, &id)| {
+            let mut thread = overview_thread(
+                id,
+                /*parent_thread_id*/ None,
+                &format!("Scroll task {index:02}"),
+                ThreadStatus::Idle,
+            );
+            thread.updated_at -= index as i64;
+            thread
+        })
+        .collect::<Vec<_>>();
+    let mut view = app.agents_overview_view(threads, Some(ids[0]));
+    let selected = view.selected_index().expect("selected task");
+    view.rows[selected].details.lines = (0..40)
+        .map(|index| ratatui::text::Line::from(format!("Activity detail {index:02}")))
+        .collect();
+    view.set_docked_focus(true);
+    app.agents_overview.visible_thread_ids = ids;
+    app.agents_overview.sidebar_view = Some(view);
+
+    let mut tui = crate::tui::test_support::make_test_tui()?;
+    let size = ratatui::layout::Size::new(/*width*/ 160, /*height*/ 50);
+    tui.terminal = crate::tui::Terminal::with_screen_size_and_cursor_position_for_test(
+        ratatui::backend::CrosstermBackend::new(std::io::stdout()),
+        size,
+        Default::default(),
+    );
+    let viewport = Rect::new(/*x*/ 0, /*y*/ 0, size.width, size.height);
+    let dock = super::agents_overview_dock::layout(&app, viewport)
+        .expect("the configured Agent Command Center dock is visible");
+    let center_area = dock.area(crate::app::panel_layout::PanelId::AgentCommandCenter);
+    let render = |app: &crate::app::App| {
+        let mut buffer = ratatui::buffer::Buffer::empty(viewport);
+        app.agents_overview
+            .sidebar_view
+            .as_ref()
+            .expect("the docked Agent Command Center view exists")
+            .render_docked(center_area, &mut buffer);
+        buffer
+            .content
+            .chunks(usize::from(size.width))
+            .map(|row| {
+                row.iter()
+                    .map(ratatui::buffer::Cell::symbol)
+                    .collect::<String>()
+                    .trim_end()
+                    .to_owned()
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+
+    let initial = render(&app);
+    assert!(initial.contains("Scroll task 00"), "{initial}");
+    assert!(!initial.contains("Scroll task 79"), "{initial}");
+    assert!(initial.contains("Activity detail 00"), "{initial}");
+    assert!(!initial.contains("Activity detail 39"), "{initial}");
+
+    let details_wheel = MouseEvent {
+        kind: ScrollDown,
+        column: center_area.x + 8,
+        row: center_area.y + center_area.height.saturating_sub(3),
+        modifiers: KeyModifiers::NONE,
+    };
+    for _ in 0..24 {
+        assert!(app.handle_agents_overview_details_mouse(&mut tui, details_wheel));
+    }
+    let details_bottom = render(&app);
+    assert!(details_bottom.contains("Activity detail 39"), "{details_bottom}");
+
+    let details_wheel_up = MouseEvent {
+        kind: ScrollUp,
+        ..details_wheel
+    };
+    for _ in 0..24 {
+        assert!(app.handle_agents_overview_details_mouse(&mut tui, details_wheel_up));
+    }
+    let details_top = render(&app);
+    assert!(details_top.contains("Activity detail 00"), "{details_top}");
+    assert!(!details_top.contains("Activity detail 39"), "{details_top}");
+
+    let list_wheel = MouseEvent {
+        kind: ScrollDown,
+        column: center_area.x + 8,
+        row: center_area.y + 8,
+        modifiers: KeyModifiers::NONE,
+    };
+    for _ in 0..60 {
+        assert!(app.handle_agents_overview_details_mouse(&mut tui, list_wheel));
+    }
+    let list_bottom = render(&app);
+    assert!(list_bottom.contains("Scroll task 79"), "{list_bottom}");
+    assert!(list_bottom.contains("Activity detail 00"), "{list_bottom}");
+    Ok(())
 }
 
 #[tokio::test]

@@ -87,12 +87,12 @@ async fn mikodex_sidebar_off_agents_event_opens_full_screen_without_hidden_focus
         .tui
         .sidebar
         .agent_command_center = false;
-    app.agents_overview.sidebar_focused = true;
+    app.focus_panel(crate::app::panel_layout::PanelId::AgentCommandCenter);
 
     app.handle_event(&mut tui, &mut app_server, AppEvent::OpenAgentsOverview)
         .await?;
 
-    assert!(!app.agents_overview.sidebar_focused);
+    assert!(!app.is_panel_focused(crate::app::panel_layout::PanelId::AgentCommandCenter));
     assert!(
         app.chat_widget
             .selected_index_for_present_view(AGENTS_OVERVIEW_VIEW_ID)
@@ -130,7 +130,7 @@ async fn mikodex_sidebar_off_left_arrow_opens_full_screen_even_with_command_list
     )
     .await?;
 
-    assert!(!app.agents_overview.sidebar_focused);
+    assert!(!app.is_panel_focused(crate::app::panel_layout::PanelId::AgentCommandCenter));
     assert!(
         app.chat_widget
             .selected_index_for_present_view(AGENTS_OVERVIEW_VIEW_ID)

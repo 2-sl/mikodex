@@ -225,7 +225,7 @@ impl ChatWidget {
                 .unwrap_or("default (Agent Command Center | main | command list)");
             self.add_info_message(
                 format!(
-                    "Panel layout: {current}. Use /layout edit, /layout set <expression>, or /layout reset. Panes: main, agent-command-center, command-list, side-session."
+                    "Panel layout: {current}. Use /layout edit, /layout add empty|terminal|session <thread-id>, /layout set <expression>, or /layout reset."
                 ),
                 /*hint*/ None,
             );
@@ -244,6 +244,47 @@ impl ChatWidget {
             ));
             return;
         }
+        if action.eq_ignore_ascii_case("add") {
+            let mut arguments = value.split_whitespace();
+            let kind = arguments.next().unwrap_or_default();
+            let panel = match kind.to_ascii_lowercase().as_str() {
+                "empty" if arguments.next().is_none() => {
+                    Some(crate::app::panel_layout::NewPanelKind::Empty)
+                }
+                "terminal" if arguments.next().is_none() => {
+                    Some(crate::app::panel_layout::NewPanelKind::Terminal)
+                }
+                "session" => {
+                    let id = arguments.next();
+                    if arguments.next().is_some() {
+                        None
+                    } else {
+                        id.and_then(|id| {
+                            codex_protocol::ThreadId::from_string(id)
+                                .ok()
+                                .map(crate::app::panel_layout::NewPanelKind::Session)
+                        })
+                    }
+                },
+                _ => None,
+            };
+            if let Some(panel) = panel {
+                match crate::app::panel_layout::append_panel(
+                    self.local_settings.tui.sidebar.layout.as_deref(),
+                    panel,
+                ) {
+                    Ok(layout) => self.app_event_tx.send(AppEvent::UpdateTuiPreference(
+                        TuiPreference::PanelLayout(layout),
+                    )),
+                    Err(error) => self.add_error_message(format!("Could not add panel: {error}")),
+                }
+            } else {
+                self.add_error_message(
+                    "Usage: /layout add empty | /layout add terminal | /layout add session <thread-id>".to_string(),
+                );
+            }
+            return;
+        }
         if action.eq_ignore_ascii_case("set") && !value.is_empty() {
             match crate::app::panel_layout::normalize(value) {
                 Ok(layout) => self.app_event_tx.send(AppEvent::UpdateTuiPreference(
@@ -254,7 +295,7 @@ impl ChatWidget {
             return;
         }
         self.add_error_message(
-            "Usage: /layout [edit|set <expression>|reset]. Use columns(...) and rows(...) with panel names; suffix children with :weight to set their relative size.".to_string(),
+            "Usage: /layout [edit|add empty|add terminal|add session <thread-id>|set <expression>|reset]. Use columns(...) and rows(...) with panel names; suffix children with :weight to set their relative size.".to_string(),
         );
     }
 

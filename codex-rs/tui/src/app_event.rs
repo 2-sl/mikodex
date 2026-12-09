@@ -399,6 +399,14 @@ pub(crate) enum AppEvent {
     OpenAgentsOverview,
     /// Open the visual editor for the panel layout tree.
     OpenPanelLayoutEditor,
+    /// Load a read-only transcript snapshot for an additional session panel.
+    LoadPanelSession(ThreadId),
+    /// Start a PTY-backed interactive shell for a terminal panel.
+    StartPanelTerminal(u64),
+    /// Deliver output bytes from a terminal panel's PTY.
+    PanelTerminalOutput { id: u64, bytes: Vec<u8> },
+    /// Record a terminal panel process exit.
+    PanelTerminalExited { id: u64, code: i32 },
     ShowMoreAgentsOverview,
     SearchAgentsOverview(Uuid, usize),
     AgentsOverviewSearchPage {

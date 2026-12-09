@@ -3,7 +3,7 @@
 use super::App;
 use super::agents_overview::{AGENTS_OVERVIEW_VIEW_ID, DetailsDividerDrag};
 use super::agents_overview_view::AgentsOverviewView;
-use super::panel_layout::{self, Separator};
+use super::panel_layout::{self, PanelId, ResolvedLayout, Separator};
 use super::panel_separators::{self, VerticalJunction};
 use crate::key_hint::KeyBindingListExt;
 use crate::legacy_core::config::edit::ConfigEdit;
@@ -61,43 +61,58 @@ pub(super) struct CustomPanelLayoutDrag {
     preview_expression: String,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub(super) struct AgentsOverviewDockLayout {
-    pub(super) sidebar: Rect,
+    panels: ResolvedLayout,
     pub(super) divider: Rect,
-    pub(super) conversation: Rect,
     pub(super) command_divider: Rect,
-    pub(super) command_reference: Rect,
-    pub(super) main_panel: Rect,
-    pub(super) side_session: Rect,
+    active_conversation: PanelId,
     pub(super) custom: bool,
-    separators: [Separator; 3],
-    separator_count: usize,
 }
 
 impl AgentsOverviewDockLayout {
-    pub(super) fn render_divider(
-        &self,
-        buf: &mut Buffer,
-        app: &App,
-        left_junction_rows: &[u16],
-    ) {
+    pub(super) fn area(&self, id: PanelId) -> Rect {
+        self.panels.area(id)
+    }
+
+    pub(super) fn has_panel(&self, id: PanelId) -> bool {
+        self.panels.has_panel(id)
+    }
+
+    pub(super) fn panels(&self) -> &[super::panel_layout::PanelPlacement] {
+        &self.panels.panels
+    }
+
+    pub(super) fn conversation_area(&self) -> Rect {
+        self.panels
+            .panels
+            .iter()
+            .find(|placement| {
+                placement.panel.id == self.active_conversation && placement.panel.is_conversation()
+            })
+            .map_or_else(Rect::default, |placement| placement.area)
+    }
+
+    pub(super) fn separators(&self) -> &[Separator] {
+        &self.panels.separators
+    }
+    pub(super) fn render_divider(&self, buf: &mut Buffer, app: &App, left_junction_rows: &[u16]) {
         if self.custom {
-            let style = if app.agents_overview.sidebar_focused
-                || app.agents_overview.command_reference_focused
+            let style = if app
+                .is_panel_focused(crate::app::panel_layout::PanelId::AgentCommandCenter)
+                || app.is_panel_focused(crate::app::panel_layout::PanelId::CommandList)
             {
-                Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD)
+                Style::default()
+                    .fg(Color::Cyan)
+                    .add_modifier(Modifier::BOLD)
             } else {
                 Style::default().dim()
             };
-            panel_layout::draw_separators(
-                buf,
-                &self.separators[..self.separator_count],
-                style,
-            );
+            panel_layout::draw_separators(buf, self.separators(), style);
             return;
         }
-        let left_style = if app.agents_overview.sidebar_focused
+        let left_style = if app
+            .is_panel_focused(crate::app::panel_layout::PanelId::AgentCommandCenter)
             || app
                 .agents_overview_dock_resize
                 .is_some_and(|mode| mode.divider == DockDivider::AgentsOverview)
@@ -117,7 +132,7 @@ impl AgentsOverviewDockLayout {
             .map(|y| (y, VerticalJunction::FromLeft))
             .collect::<Vec<_>>();
         panel_separators::draw_vertical(buf, self.divider, left_style, &left_junctions);
-        let right_style = if app.agents_overview.command_reference_focused
+        let right_style = if app.is_panel_focused(crate::app::panel_layout::PanelId::CommandList)
             || app
                 .agents_overview_dock_resize
                 .is_some_and(|mode| mode.divider == DockDivider::CommandReference)
@@ -160,30 +175,26 @@ pub(super) fn layout(app: &App, viewport: Rect) -> Option<AgentsOverviewDockLayo
             super::side_pane::side_session_available(app),
         )
     {
-        let side_is_active = !resolved.side_session.is_empty()
+        let side_is_active = resolved.has_panel(PanelId::SideSession)
             && super::side_pane::side_session_is_active(app);
-        let conversation = if side_is_active {
-            resolved.side_session
+        let active_conversation = if side_is_active {
+            PanelId::SideSession
         } else {
-            resolved.main
+            PanelId::Main
         };
-        let has_custom_panel = !resolved.agent_command_center.is_empty()
-            || !resolved.command_list.is_empty()
-            || !resolved.side_session.is_empty();
+        let has_custom_panel = resolved.has_panel(PanelId::AgentCommandCenter)
+            || resolved.has_panel(PanelId::CommandList)
+            || resolved.has_panel(PanelId::SideSession)
+            || resolved.panels.iter().any(|placement| placement.panel.id.is_dynamic());
         if !has_custom_panel {
             return None;
         }
         return Some(AgentsOverviewDockLayout {
-            sidebar: resolved.agent_command_center,
+            panels: resolved,
             divider: Rect::default(),
-            conversation,
             command_divider: Rect::default(),
-            command_reference: resolved.command_list,
-            main_panel: resolved.main,
-            side_session: resolved.side_session,
+            active_conversation,
             custom: true,
-            separators: resolved.separators,
-            separator_count: resolved.separator_count,
         });
     }
     let show_agent_command_center = app.local_settings.tui.sidebar.agent_command_center;
@@ -194,7 +205,11 @@ pub(super) fn layout(app: &App, viewport: Rect) -> Option<AgentsOverviewDockLayo
     let separator_count = show_agent_command_center as u16 + show_command_list as u16;
     let default_left = (viewport.width / 5).clamp(MIN_LEFT_WIDTH, 36);
     let default_right = (viewport.width / 5).clamp(MIN_RIGHT_WIDTH, 40);
-    let right_minimum = if show_command_list { MIN_RIGHT_WIDTH } else { 0 };
+    let right_minimum = if show_command_list {
+        MIN_RIGHT_WIDTH
+    } else {
+        0
+    };
     let left_maximum = viewport
         .width
         .saturating_sub(separator_count + MIN_CONVERSATION_WIDTH + right_minimum)
@@ -257,26 +272,30 @@ pub(super) fn layout(app: &App, viewport: Rect) -> Option<AgentsOverviewDockLayo
 
     match (show_agent_command_center, show_command_list) {
         (true, true) => {
-            let [sidebar, divider, conversation, command_divider, command_reference] =
-                Layout::horizontal([
-                    Constraint::Length(left_width),
-                    Constraint::Length(1),
-                    Constraint::Fill(1),
-                    Constraint::Length(1),
-                    Constraint::Length(right_width),
-                ])
-                .areas(viewport);
-            Some(AgentsOverviewDockLayout {
+            let [
                 sidebar,
                 divider,
                 conversation,
                 command_divider,
                 command_reference,
-                main_panel: conversation,
-                side_session: Rect::default(),
+            ] = Layout::horizontal([
+                Constraint::Length(left_width),
+                Constraint::Length(1),
+                Constraint::Fill(1),
+                Constraint::Length(1),
+                Constraint::Length(right_width),
+            ])
+            .areas(viewport);
+            Some(AgentsOverviewDockLayout {
+                panels: ResolvedLayout::from_areas([
+                    (PanelId::AgentCommandCenter, sidebar),
+                    (PanelId::Main, conversation),
+                    (PanelId::CommandList, command_reference),
+                ]),
+                divider,
+                command_divider,
+                active_conversation: PanelId::Main,
                 custom: false,
-                separators: [Separator::default(); 3],
-                separator_count: 0,
             })
         }
         (true, false) => {
@@ -287,16 +306,14 @@ pub(super) fn layout(app: &App, viewport: Rect) -> Option<AgentsOverviewDockLayo
             ])
             .areas(viewport);
             Some(AgentsOverviewDockLayout {
-                sidebar,
+                panels: ResolvedLayout::from_areas([
+                    (PanelId::AgentCommandCenter, sidebar),
+                    (PanelId::Main, conversation),
+                ]),
                 divider,
-                conversation,
                 command_divider: Rect::default(),
-                command_reference: Rect::default(),
-                main_panel: conversation,
-                side_session: Rect::default(),
+                active_conversation: PanelId::Main,
                 custom: false,
-                separators: [Separator::default(); 3],
-                separator_count: 0,
             })
         }
         (false, true) => {
@@ -307,16 +324,14 @@ pub(super) fn layout(app: &App, viewport: Rect) -> Option<AgentsOverviewDockLayo
             ])
             .areas(viewport);
             Some(AgentsOverviewDockLayout {
-                sidebar: Rect::default(),
+                panels: ResolvedLayout::from_areas([
+                    (PanelId::Main, conversation),
+                    (PanelId::CommandList, command_reference),
+                ]),
                 divider: Rect::default(),
-                conversation,
                 command_divider,
-                command_reference,
-                main_panel: conversation,
-                side_session: Rect::default(),
+                active_conversation: PanelId::Main,
                 custom: false,
-                separators: [Separator::default(); 3],
-                separator_count: 0,
             })
         }
         (false, false) => None,
@@ -373,7 +388,7 @@ pub(super) fn conversation_viewport(app: &App, viewport: Rect) -> Rect {
     if !conversation_area_visible(app) {
         return viewport;
     }
-    layout(app, viewport).map_or(viewport, |dock| dock.conversation)
+    layout(app, viewport).map_or(viewport, |dock| dock.conversation_area())
 }
 
 impl App {
@@ -393,8 +408,8 @@ impl App {
                         return Ok(false);
                     };
                     let current_width = match mode.divider {
-                        DockDivider::AgentsOverview => dock.sidebar.width,
-                        DockDivider::CommandReference => dock.command_reference.width,
+                        DockDivider::AgentsOverview => dock.area(PanelId::AgentCommandCenter).width,
+                        DockDivider::CommandReference => dock.area(PanelId::CommandList).width,
                     };
                     let step = match (key.code, key.modifiers) {
                         (KeyCode::Left | KeyCode::Char('h'), KeyModifiers::NONE) => -1,
@@ -424,8 +439,10 @@ impl App {
                         DockDivider::CommandReference => -step,
                     };
                     let other_width = match mode.divider {
-                        DockDivider::AgentsOverview => dock.command_reference.width,
-                        DockDivider::CommandReference => dock.sidebar.width,
+                        DockDivider::AgentsOverview => dock.area(PanelId::CommandList).width,
+                        DockDivider::CommandReference => {
+                            dock.area(PanelId::AgentCommandCenter).width
+                        }
                     };
                     let min = divider_minimum(mode.divider);
                     let max = divider_maximum(mode.divider, viewport, other_width);
@@ -465,7 +482,8 @@ impl App {
             Ok(false)
         } else if let TuiEvent::Key(key) = event
             && key.kind == KeyEventKind::Press
-            && (self.agents_overview.sidebar_focused || !self.can_resize_sidebar(tui))
+            && (self.is_panel_focused(crate::app::panel_layout::PanelId::AgentCommandCenter)
+                || !self.can_resize_sidebar(tui))
             && self.keymap.app.resize_panes.is_pressed(*key)
             && self.overlay.is_none()
             && !self.chat_widget.has_active_modal()
@@ -475,15 +493,17 @@ impl App {
             let Some(dock) = layout(self, viewport) else {
                 return Ok(false);
             };
-            let divider =
-                if self.agents_overview.sidebar_focused || dock.command_reference.is_empty() {
-                    DockDivider::AgentsOverview
-                } else {
-                    DockDivider::CommandReference
-                };
+            let divider = if self
+                .is_panel_focused(crate::app::panel_layout::PanelId::AgentCommandCenter)
+                || dock.area(PanelId::CommandList).is_empty()
+            {
+                DockDivider::AgentsOverview
+            } else {
+                DockDivider::CommandReference
+            };
             let preview_width = match divider {
-                DockDivider::AgentsOverview => dock.sidebar.width,
-                DockDivider::CommandReference => dock.command_reference.width,
+                DockDivider::AgentsOverview => dock.area(PanelId::AgentCommandCenter).width,
+                DockDivider::CommandReference => dock.area(PanelId::CommandList).width,
             };
             self.agents_overview_dock_resize = Some(DockResizeMode {
                 divider,
@@ -509,11 +529,8 @@ impl App {
         {
             let dock_drag_cleared = self.agents_overview_dock_drag.take().is_some();
             let custom_drag_cleared = self.custom_panel_layout_drag.take().is_some();
-            let details_drag_cleared =
-                self.agents_overview.details_divider_drag.take().is_some();
-            if details_drag_cleared
-                && let Some(view) = self.agents_overview.sidebar_view.as_ref()
-            {
+            let details_drag_cleared = self.agents_overview.details_divider_drag.take().is_some();
+            if details_drag_cleared && let Some(view) = self.agents_overview.sidebar_view.as_ref() {
                 view.set_docked_details_resizing(false);
             }
             if dock_drag_cleared || custom_drag_cleared || details_drag_cleared {
@@ -532,16 +549,15 @@ impl App {
                 return Ok(false);
             }
             match mouse.kind {
-                MouseEventKind::Drag(MouseButton::Left)
-                | MouseEventKind::Up(MouseButton::Left) => {
+                MouseEventKind::Drag(MouseButton::Left) | MouseEventKind::Up(MouseButton::Left) => {
                     let delta_y = i32::from(mouse.row) - i32::from(drag.press_y);
                     let requested_height = (i32::from(drag.initial_height) - delta_y)
-                        .clamp(0, i32::from(u16::MAX)) as u16;
-                    let details_height =
-                        AgentsOverviewView::clamp_docked_details_height(
-                            requested_height,
-                            viewport.height,
-                        );
+                        .clamp(0, i32::from(u16::MAX))
+                        as u16;
+                    let details_height = AgentsOverviewView::clamp_docked_details_height(
+                        requested_height,
+                        viewport.height,
+                    );
                     if let Some(view) = self.agents_overview.sidebar_view.as_ref() {
                         view.set_docked_details_height(details_height);
                         if mouse.kind == MouseEventKind::Up(MouseButton::Left) {
@@ -599,9 +615,11 @@ impl App {
                         self.custom_panel_layout_drag = None;
                         if drag.preview_expression != drag.base_expression
                             && let Err(error) = self
-                                .persist_tui_preference(crate::app_event::TuiPreference::PanelLayout(
-                                    drag.preview_expression,
-                                ))
+                                .persist_tui_preference(
+                                    crate::app_event::TuiPreference::PanelLayout(
+                                        drag.preview_expression,
+                                    ),
+                                )
                                 .await
                         {
                             self.chat_widget.add_error_message(format!(
@@ -636,8 +654,10 @@ impl App {
                         DockDivider::CommandReference => -delta,
                     };
                     let other_width = layout(self, viewport).map_or(0, |dock| match drag.divider {
-                        DockDivider::AgentsOverview => dock.command_reference.width,
-                        DockDivider::CommandReference => dock.sidebar.width,
+                        DockDivider::AgentsOverview => dock.area(PanelId::CommandList).width,
+                        DockDivider::CommandReference => {
+                            dock.area(PanelId::AgentCommandCenter).width
+                        }
                     });
                     let min = divider_minimum(drag.divider);
                     let max = divider_maximum(drag.divider, viewport, other_width);
@@ -677,15 +697,14 @@ impl App {
             let point = (mouse.column, mouse.row).into();
             if let Some(view) = self.agents_overview.sidebar_view.as_ref()
                 && let Some((divider, initial_height)) =
-                    view.docked_details_divider(dock.sidebar)
+                    view.docked_details_divider(dock.area(PanelId::AgentCommandCenter))
                 && divider.contains(point)
             {
-                self.agents_overview.details_divider_drag =
-                    Some(DetailsDividerDrag {
-                        press_y: mouse.row,
-                        initial_height,
-                        screen: viewport,
-                    });
+                self.agents_overview.details_divider_drag = Some(DetailsDividerDrag {
+                    press_y: mouse.row,
+                    initial_height,
+                    screen: viewport,
+                });
                 view.set_docked_details_resizing(true);
                 self.agents_overview_dock_drag = None;
                 self.pane_resize = None;
@@ -695,7 +714,8 @@ impl App {
                 return Ok(true);
             }
             if dock.custom {
-                let Some(separator) = dock.separators[..dock.separator_count]
+                let Some(separator) = dock
+                    .separators()
                     .iter()
                     .copied()
                     .find(|separator| separator.area.contains(point))
@@ -723,9 +743,15 @@ impl App {
                 return Ok(true);
             }
             let (divider, initial_width) = if dock.divider.contains(point) {
-                (DockDivider::AgentsOverview, dock.sidebar.width)
+                (
+                    DockDivider::AgentsOverview,
+                    dock.area(PanelId::AgentCommandCenter).width,
+                )
             } else if dock.command_divider.contains(point) && !dock.command_divider.is_empty() {
-                (DockDivider::CommandReference, dock.command_reference.width)
+                (
+                    DockDivider::CommandReference,
+                    dock.area(PanelId::CommandList).width,
+                )
             } else {
                 return Ok(false);
             };

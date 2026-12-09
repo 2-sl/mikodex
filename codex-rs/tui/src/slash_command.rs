@@ -142,7 +142,7 @@ impl SlashCommand {
             SlashCommand::Theme => "choose a syntax highlighting theme",
             SlashCommand::Render => "toggle Markdown tables and tune the transcript layout cache",
             SlashCommand::Sidebar => "show or hide the Agent Command Center and command list rails",
-            SlashCommand::Layout => "arrange Mikodex panels using nested rows and columns",
+            SlashCommand::Layout => "add, remove, and arrange Mikodex panels",
             SlashCommand::Background => {
                 "set, clear, or toggle the animated chat background; /bga is an alias"
             }

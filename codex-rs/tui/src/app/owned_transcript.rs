@@ -314,16 +314,40 @@ impl App {
             .selected_index_for_present_view(AGENTS_OVERVIEW_VIEW_ID)
             .is_some();
         if caller_inset.is_some() || agents_overview_present {
-            self.agents_overview.command_reference_focused = false;
+            self.clear_panel_focus(crate::app::panel_layout::PanelId::CommandList);
         }
         let agents_dock = (caller_inset.is_none() && !agents_overview_present)
             .then(|| agents_overview_dock::layout(self, full_viewport))
             .flatten();
-        if agents_dock
-            .as_ref()
-            .is_none_or(|dock| dock.command_reference.is_empty())
-        {
-            self.agents_overview.command_reference_focused = false;
+        if let Some(dock) = agents_dock.as_ref() {
+            for panel in dock.panels().iter().map(|placement| placement.panel.content) {
+                match panel {
+                    super::panel_layout::PanelContent::Session(thread_id)
+                        if !self.dynamic_panels.panel_session_views.contains_key(&thread_id)
+                            && self.dynamic_panels.panel_session_loads.insert(thread_id) =>
+                    {
+                        self.app_event_tx.send(crate::app_event::AppEvent::LoadPanelSession(thread_id));
+                    }
+                    super::panel_layout::PanelContent::Terminal(id)
+                        if !self.dynamic_panels.panel_terminals.contains_key(&id)
+                            && !self.dynamic_panels.panel_terminal_errors.contains_key(&id)
+                            && self.dynamic_panels.pending_panel_terminals.insert(id) =>
+                    {
+                        self.app_event_tx.send(crate::app_event::AppEvent::StartPanelTerminal(id));
+                    }
+                    _ => {}
+                }
+            }
+            let focused = self.focused_panel_id();
+            if focused.is_dynamic() && !dock.has_panel(focused) {
+                self.clear_panel_focus(focused);
+            }
+        }
+        if agents_dock.as_ref().is_none_or(|dock| {
+            dock.area(super::panel_layout::PanelId::CommandList)
+                .is_empty()
+        }) {
+            self.clear_panel_focus(crate::app::panel_layout::PanelId::CommandList);
         }
         let viewport = full_viewport;
         let workspace = &mut self.agents_overview.workspace;
@@ -332,30 +356,39 @@ impl App {
             (self.local_settings.tui.animations && viewport.width >= 86).then(|| frames.clone()),
         );
         workspace.fraction = Some(fraction);
-        let (center, available) = if caller_inset.is_none() && agents_dock.is_none() && fraction > 0.0 {
-            self.workspace_areas(viewport)
-        } else {
-            (None, Some(viewport))
-        };
+        let (center, available) =
+            if caller_inset.is_none() && agents_dock.is_none() && fraction > 0.0 {
+                self.workspace_areas(viewport)
+            } else {
+                (None, Some(viewport))
+            };
         self.conversation_frame.command_center = center;
         let content = available.unwrap_or_default();
         let conversation_viewport = agents_dock
             .as_ref()
-            .map_or(content, |dock| dock.conversation);
+            .map_or(content, |dock| dock.conversation_area());
         let command_items = agents_dock
             .as_ref()
-            .filter(|dock| !dock.command_reference.is_empty())
+            .filter(|dock| {
+                !dock
+                    .area(super::panel_layout::PanelId::CommandList)
+                    .is_empty()
+            })
             .map(|_| self.chat_widget.command_reference_items())
             .unwrap_or_default();
         let command_scroll = self.agents_overview.command_reference_scroll;
         let custom_side_session = agents_dock
             .as_ref()
-            .filter(|dock| dock.custom && !dock.side_session.is_empty())
+            .filter(|dock| {
+                dock.custom
+                    && !dock
+                        .area(super::panel_layout::PanelId::SideSession)
+                        .is_empty()
+            })
             .and_then(|dock| side_pane::custom_pair_layout(self, dock))
             .map(sidebar::SidebarLayout::Chat);
-        let layout = custom_side_session.or_else(|| {
-            sidebar::paint_layout(self, tui, conversation_viewport)
-        });
+        let layout =
+            custom_side_session.or_else(|| sidebar::paint_layout(self, tui, conversation_viewport));
         let displayed = self.current_displayed_thread_id();
         let chat = match displayed.and_then(|id| self.side_pair_key(id)) {
             Some(child) if Some(child) == displayed => TabState::Active,
@@ -826,23 +859,34 @@ impl App {
                 self.conversation_frame.close_buttons = buttons;
             }
             if let Some(dock) = agents_dock {
-                let left_junction_rows = if !dock.sidebar.is_empty()
+                let left_junction_rows = if !dock
+                    .area(super::panel_layout::PanelId::AgentCommandCenter)
+                    .is_empty()
                     && let Some(view) = self.agents_overview.sidebar_view.as_ref()
                 {
-                    let rows = view.docked_separator_rows(dock.sidebar);
-                    view.render_docked(dock.sidebar, frame.buffer);
+                    let rows = view.docked_separator_rows(
+                        dock.area(super::panel_layout::PanelId::AgentCommandCenter),
+                    );
+                    view.render_docked(
+                        dock.area(super::panel_layout::PanelId::AgentCommandCenter),
+                        frame.buffer,
+                    );
                     rows
                 } else {
                     Vec::new()
                 };
+                self.paint_dynamic_panels(&dock, frame);
                 dock.render_divider(frame.buffer, self, &left_junction_rows);
-                if !dock.command_reference.is_empty() {
+                if !dock
+                    .area(super::panel_layout::PanelId::CommandList)
+                    .is_empty()
+                {
                     command_reference::render(
-                        dock.command_reference,
+                        dock.area(super::panel_layout::PanelId::CommandList),
                         frame.buffer,
                         &command_items,
                         command_scroll,
-                        self.agents_overview.command_reference_focused,
+                        self.is_panel_focused(crate::app::panel_layout::PanelId::CommandList),
                     );
                 }
             }
@@ -993,8 +1037,9 @@ impl App {
         } else {
             self.prompt_navigation_footer(area.width.saturating_sub(/*rhs*/ 2))
         };
-        let unfocused = self.agents_overview.sidebar_focused
-            || self.agents_overview.command_reference_focused
+        let unfocused = self
+            .is_panel_focused(crate::app::panel_layout::PanelId::AgentCommandCenter)
+            || self.is_panel_focused(crate::app::panel_layout::PanelId::CommandList)
             || matches!(
                 self.conversation_frame.sidebar,
                 Some(sidebar::SidebarLayout::Panel {
@@ -1309,6 +1354,66 @@ impl App {
         Ok(painted.bottom_area)
     }
 
+    fn paint_dynamic_panels(
+        &mut self,
+        dock: &agents_overview_dock::AgentsOverviewDockLayout,
+        frame: &mut Frame<'_>,
+    ) {
+        for placement in dock.panels().iter().filter(|placement| placement.panel.id.is_dynamic()) {
+            if placement.area.is_empty() {
+                continue;
+            }
+            let focused = self.is_panel_focused(placement.panel.id);
+            if let super::panel_layout::PanelContent::Terminal(id) = placement.panel.content {
+                if let Some(terminal) = self.dynamic_panels.panel_terminals.get_mut(&id) {
+                    terminal.render(id, placement.area, frame, focused);
+                    continue;
+                }
+            }
+            let (title, body, scroll) = match placement.panel.content {
+                super::panel_layout::PanelContent::Empty => (
+                    placement.panel.id.label(),
+                    vec!["Empty panel".to_string(), "Use /layout add terminal or /layout add session <thread-id> to add content.".to_string()],
+                    0,
+                ),
+                super::panel_layout::PanelContent::Session(thread_id) => {
+                    let lines = self.dynamic_panels.panel_session_views.get(&thread_id).cloned().unwrap_or_else(|| vec![
+                        if self.dynamic_panels.panel_session_loads.contains(&thread_id) {
+                            "Loading session history...".to_string()
+                        } else {
+                            "Session history is unavailable.".to_string()
+                        }
+                    ]);
+                    let scroll = self.dynamic_panels.panel_session_scroll.get(&thread_id).copied().unwrap_or(0);
+                    (placement.panel.id.label(), lines, scroll)
+                }
+                super::panel_layout::PanelContent::Terminal(id) => (
+                    format!("Terminal {id}"),
+                    vec![self.dynamic_panels.panel_terminal_errors.get(&id).cloned().unwrap_or_else(|| "Starting shell...".to_string())],
+                    0,
+                ),
+                _ => continue,
+            };
+            let style = if focused {
+                ratatui::style::Style::default().fg(ratatui::style::Color::Cyan)
+            } else {
+                ratatui::style::Style::default().fg(ratatui::style::Color::DarkGray)
+            };
+            let block = ratatui::widgets::Block::bordered()
+                .title(format!(" {title} "))
+                .border_style(style);
+            let inner = block.inner(placement.area);
+            block.render(placement.area, frame.buffer);
+            let lines = body
+                .iter()
+                .map(|line| ratatui::text::Line::from(line.as_str()))
+                .collect::<Vec<_>>();
+            ratatui::widgets::Paragraph::new(lines)
+                .scroll((scroll, 0))
+                .render(inner, frame.buffer);
+        }
+    }
+
     pub(super) fn paint_centered_dialog(&mut self, frame: &mut Frame<'_>) {
         self.conversation_frame.behind_dialog = None;
         let Some(dialog) = self.chat_widget.centered_dialog() else {
@@ -1358,7 +1463,49 @@ impl App {
         app_server: &mut AppServerSession,
         event: &TuiEvent,
     ) -> Result<bool> {
-        if self.agents_overview.sidebar_focused && self.overlay.is_none() {
+        if self.handle_panel_terminal_event(tui, event) {
+            return Ok(true);
+        }
+        if let TuiEvent::Mouse(mouse) = event
+            && matches!(
+                mouse.kind,
+                MouseEventKind::Down(MouseButton::Left)
+                    | MouseEventKind::ScrollUp
+                    | MouseEventKind::ScrollDown
+            )
+        {
+            let viewport = tui.prepare_draw_size()?.into();
+            if let Some(dock) = agents_overview_dock::layout(self, viewport)
+                && dock.custom
+                && let Some(placement) = dock.panels().iter().find(|placement| {
+                    placement.panel.id.is_dynamic()
+                        && placement.area.contains((mouse.column, mouse.row).into())
+                })
+            {
+                let panel = placement.panel;
+                self.focus_panel(panel.id);
+                if let super::panel_layout::PanelContent::Session(thread_id) = panel.content {
+                    let scroll = self.dynamic_panels.panel_session_scroll.entry(thread_id).or_default();
+                    match mouse.kind {
+                        MouseEventKind::ScrollUp => *scroll = scroll.saturating_sub(3),
+                        MouseEventKind::ScrollDown => {
+                            let max = self
+                                .dynamic_panels.panel_session_views
+                                .get(&thread_id)
+                                .map_or(0, |lines| lines.len().saturating_sub(placement.area.height as usize))
+                                .min(usize::from(u16::MAX)) as u16;
+                            *scroll = scroll.saturating_add(3).min(max);
+                        }
+                        _ => {}
+                    }
+                }
+                tui.frame_requester().schedule_frame();
+                return Ok(true);
+            }
+        }
+        if self.is_panel_focused(crate::app::panel_layout::PanelId::AgentCommandCenter)
+            && self.overlay.is_none()
+        {
             return Ok(false);
         }
         let has_modal = self.chat_widget.has_active_modal();

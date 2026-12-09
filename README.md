@@ -40,9 +40,13 @@ state with an installed Codex.
 - **Resizable sidebars.** Drag either default dock divider with the mouse, or use
   the keyboard controls below. Mikodex saves each width in your user config.
 - **Custom panel layouts.** Arrange the main chat, Agent Command Center, command
-  list, and an open side session in nested horizontal or vertical splits with
-  `/layout set`. Relative weights control each split and the layout persists in
-  your user config. See [docs/panel-layout.md](docs/panel-layout.md).
+  list, side session, additional read-only session snapshots, empty panels, and
+  interactive PTY shells in nested horizontal or vertical splits. Use `/layout
+  add empty`, `/layout add terminal`, or `/layout add session <thread-id>` to add
+  panels, then `/layout edit` to position and resize them. Layouts persist in your
+  user config. Session snapshots are read-only because Mikodex keeps one live chat
+  composer. Press `Ctrl+Shift+Tab` in a shell panel to return focus to chat. See
+  [docs/panel-layout.md](docs/panel-layout.md).
 - **Korean keyboard input for slash commands.** Slash commands work when typed
   with a Korean 2-set keyboard layout active. For example, `/벼ㅑㅅ` and `/ㄷ턋`
   are accepted as `/quit` and `/exit`; the same conversion works for other
@@ -95,7 +99,7 @@ Mikodex-specific: child tasks appear below their parent in Agent Command Center,
 
 ![Changing the default three-column layout to stack Agent Command Center above the main conversation, then adjusting it in the visual editor](docs/assets/showcase/flexible-panel-layout.gif)
 
-In a session, drag panel dividers to resize areas. `/layout edit` supports more varied arrangements with nested horizontal or vertical splits, plus panel placement and resizing.
+In a session, drag panel dividers to resize areas. `/layout edit` supports more varied arrangements with nested horizontal or vertical splits, plus panel placement and resizing. Add an empty panel, a read-only session snapshot, or an interactive shell with `/layout add empty|session <thread-id>|terminal` before arranging it.
 
 ### 4. Display preferences
 

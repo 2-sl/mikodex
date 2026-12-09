@@ -72,7 +72,7 @@ async fn run_lifecycle_modal<T>(
                 if matches!(&event, tui::TuiEvent::Paste(_) | tui::TuiEvent::FocusLost) {
                     app.cancel_pending_key_chord();
                 }
-                let dashboard_active = app.agents_overview.sidebar_focused
+                let dashboard_active = app.is_panel_focused(crate::app::panel_layout::PanelId::AgentCommandCenter)
                     || app
                         .chat_widget
                         .selected_index_for_active_view(AGENTS_OVERVIEW_VIEW_ID)
@@ -81,7 +81,7 @@ async fn run_lifecycle_modal<T>(
                     tui::TuiEvent::Key(key) if dashboard_active => {
                         if let Some(key) = app.route_key_chord_event(tui, key) {
                             let activation_key = app.routed_key_activation.take();
-                            if app.agents_overview.sidebar_focused
+                            if app.is_panel_focused(crate::app::panel_layout::PanelId::AgentCommandCenter)
                                 && app.chat_widget.no_modal_or_popup_active()
                             {
                                 app.handle_agents_overview_sidebar_key_event(

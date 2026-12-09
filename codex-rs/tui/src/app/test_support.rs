@@ -146,6 +146,7 @@ pub(crate) async fn make_test_app() -> Box<App> {
         sidebars: HashMap::new(),
         model_preview_load: None,
         side_companions: HashMap::new(),
+            dynamic_panels: Box::default(),
         zoomed_thread: None,
         exact_sidebar_width: None,
         divider_drag: None,
