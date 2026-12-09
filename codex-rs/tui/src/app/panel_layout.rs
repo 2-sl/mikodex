@@ -1071,62 +1071,6 @@ pub(crate) enum NewPanelKind {
     Session(ThreadId),
 }
 
-pub(crate) fn session_snapshot_lines(turns: &[codex_app_server_protocol::Turn]) -> Vec<String> {
-    fn text_fields(value: &serde_json::Value, output: &mut Vec<String>) {
-        match value {
-            serde_json::Value::Object(object) => {
-                for (key, value) in object {
-                    if matches!(key.as_str(), "text" | "command" | "aggregatedOutput") {
-                        if let Some(text) = value.as_str().filter(|text| !text.trim().is_empty()) {
-                            output.push(text.to_string());
-                        }
-                    } else if matches!(key.as_str(), "content" | "parts" | "input") {
-                        text_fields(value, output);
-                    }
-                }
-            }
-            serde_json::Value::Array(values) => {
-                for value in values {
-                    text_fields(value, output);
-                }
-            }
-            _ => {}
-        }
-    }
-
-    let mut lines = Vec::new();
-    for turn in turns {
-        for item in turn.item_payloads() {
-            let value = serde_json::to_value(item).unwrap_or(serde_json::Value::Null);
-            let kind = value
-                .get("type")
-                .and_then(serde_json::Value::as_str)
-                .unwrap_or("activity");
-            let label = if kind.to_ascii_lowercase().contains("user") {
-                "You"
-            } else if kind.to_ascii_lowercase().contains("agent") {
-                "Assistant"
-            } else if kind.to_ascii_lowercase().contains("command") {
-                "Tool"
-            } else {
-                continue;
-            };
-            let mut content = Vec::new();
-            text_fields(&value, &mut content);
-            for text in content {
-                let text = text.trim();
-                if !text.is_empty() {
-                    lines.push(format!("{label}: {text}"));
-                }
-            }
-        }
-    }
-    if lines.len() > 500 {
-        lines.drain(..lines.len() - 500);
-    }
-    lines
-}
-
 pub(crate) fn append_panel(expression: Option<&str>, kind: NewPanelKind) -> Result<String, String> {
     let base = expression
         .map(str::trim)

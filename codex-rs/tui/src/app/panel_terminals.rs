@@ -128,7 +128,7 @@ impl App {
             .panel_session_loads
             .retain(|id| sessions.contains(id));
         self.dynamic_panels
-            .panel_session_scroll
+            .panel_session_errors
             .retain(|id, _| sessions.contains(id));
     }
 

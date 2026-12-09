@@ -4461,7 +4461,7 @@ impl App {
                 tui.frame_requester().schedule_frame();
             }
             AppEvent::LoadPanelSession(thread_id) => {
-                self.dynamic_panels.panel_session_loads.remove(&thread_id);
+                let requested_thread_id = thread_id;
                 let history = crate::boxed_future!(app_server.read_thread_for_viewing(
                     &self.config,
                     &self.local_settings,
@@ -4469,19 +4469,41 @@ impl App {
                 ));
                 match history.await {
                     Ok((thread, _)) => {
-                        let mut lines = crate::app::panel_layout::session_snapshot_lines(&thread.turns);
-                        if lines.is_empty() {
-                            lines.push("No readable messages in this session.".to_string());
-                        }
-                        self.dynamic_panels.panel_session_views.insert(thread_id, lines);
-                    }
-                    Err(error) => {
+                        let loaded_thread_id = thread.session.thread_id;
+                        let cwd = thread.session.cwd.to_path_buf();
+                        let raw_reasoning_visibility =
+                            if self.config.show_raw_agent_reasoning {
+                                crate::thread_transcript::RawReasoningVisibility::Visible
+                            } else {
+                                crate::thread_transcript::RawReasoningVisibility::Hidden
+                            };
+                        let cells = crate::thread_transcript::turns_to_transcript_cells(
+                            Some(loaded_thread_id),
+                            &cwd,
+                            thread.turns,
+                            raw_reasoning_visibility,
+                            Some(&self.config),
+                        );
+                        self.dynamic_panels
+                            .panel_session_errors
+                            .remove(&requested_thread_id);
                         self.dynamic_panels.panel_session_views.insert(
-                            thread_id,
-                            vec![format!("Could not load session history: {error}")],
+                            requested_thread_id,
+                            PanelSessionTranscript {
+                                cells,
+                                view: crate::transcript_view::TranscriptView::default(),
+                            },
                         );
                     }
+                    Err(error) => {
+                        self.dynamic_panels
+                            .panel_session_errors
+                            .insert(thread_id, format!("Could not load session history: {error}"));
+                    }
                 }
+                self.dynamic_panels
+                    .panel_session_loads
+                    .remove(&requested_thread_id);
                 tui.frame_requester().schedule_frame();
             }
             AppEvent::StartPanelTerminal(id) => {

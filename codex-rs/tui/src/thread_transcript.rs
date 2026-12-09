@@ -18,6 +18,7 @@ use crate::legacy_core::config::Config;
 use codex_app_server_protocol::Thread;
 use codex_app_server_protocol::ThreadItem;
 use codex_app_server_protocol::ThreadItemPayload;
+use codex_app_server_protocol::Turn;
 use codex_app_server_protocol::UserInput;
 use codex_protocol::ThreadId;
 use codex_protocol::items::UserMessageItem;
@@ -100,13 +101,28 @@ pub(crate) fn thread_to_transcript_cells(
 ) -> TranscriptCells {
     let cwd = thread.cwd;
     let thread_id = ThreadId::from_string(&thread.id).ok();
-    let mut cells = thread
-        .turns
+    turns_to_transcript_cells(
+        thread_id,
+        cwd.as_path(),
+        thread.turns,
+        raw_reasoning_visibility,
+        config,
+    )
+}
+
+pub(crate) fn turns_to_transcript_cells(
+    thread_id: Option<ThreadId>,
+    cwd: &Path,
+    turns: impl IntoIterator<Item = Turn>,
+    raw_reasoning_visibility: RawReasoningVisibility,
+    config: Option<&Config>,
+) -> TranscriptCells {
+    let mut cells = turns
         .into_iter()
         .flat_map(|turn| {
             let mut cells = thread_items_with_timestamps_to_transcript_cells(
                 thread_id,
-                cwd.as_path(),
+                cwd,
                 turn.items,
                 raw_reasoning_visibility,
                 config,

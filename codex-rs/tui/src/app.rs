@@ -573,11 +573,17 @@ struct InitialHistoryReplayBuffer {
 }
 
 #[derive(Default)]
+struct PanelSessionTranscript {
+    cells: crate::thread_transcript::TranscriptCells,
+    view: crate::transcript_view::TranscriptView,
+}
+
+#[derive(Default)]
 struct DynamicPanelsState {
-    /// Read-only snapshots backing additional session panels in custom layouts.
-    panel_session_views: HashMap<ThreadId, Vec<String>>,
+    /// Rich transcript cells and viewport state retained for inactive session panels.
+    panel_session_views: HashMap<ThreadId, PanelSessionTranscript>,
     panel_session_loads: HashSet<ThreadId>,
-    panel_session_scroll: HashMap<ThreadId, u16>,
+    panel_session_errors: HashMap<ThreadId, String>,
     panel_terminals: HashMap<u64, panel_terminals::PanelTerminal>,
     pending_panel_terminals: HashSet<u64>,
     panel_terminal_errors: HashMap<u64, String>,

@@ -36,6 +36,25 @@ impl App {
         self.conversation_panel_thread_ids().contains(&thread_id)
     }
 
+    pub(super) fn preserve_current_session_transcript(&mut self, thread_id: ThreadId) {
+        if !self.conversation_panel_contains_thread(thread_id) {
+            return;
+        }
+        let cells = self.transcript_cells.clone();
+        let detailed = self.transcript_view.is_detailed();
+        let mode = self.chat_widget.history_render_mode();
+        let transcript = self
+            .dynamic_panels
+            .panel_session_views
+            .entry(thread_id)
+            .or_default();
+        if transcript.cells.is_empty() {
+            transcript.view.set_presentation(detailed, mode);
+        }
+        transcript.cells = cells;
+        self.dynamic_panels.panel_session_errors.remove(&thread_id);
+    }
+
     pub(super) async fn open_thread_in_panel(
         &mut self,
         tui: &mut tui::Tui,

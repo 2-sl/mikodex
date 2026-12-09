@@ -1181,6 +1181,9 @@ impl App {
         let mut provider_resume_checked = false;
         if self.primary_thread_id != Some(root_thread_id) {
             let previous_displayed_thread_id = self.current_displayed_thread_id();
+            if let Some(id) = previous_displayed_thread_id {
+                self.preserve_current_session_transcript(id);
+            }
             if let Some(id) = previous_displayed_thread_id
                 && let Some(blank) = self.agents_overview.blank_sessions.get_mut(&id)
                 && let Some(channel) = self.thread_event_channels.get(&id)

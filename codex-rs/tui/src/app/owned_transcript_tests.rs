@@ -2680,3 +2680,36 @@ async fn footer_selection_defers_warning_clicks_and_preserves_the_draft() -> Res
     tui.set_owned_screen(/*owned*/ false)?;
     Ok(())
 }
+
+#[tokio::test]
+async fn mikodex_inactive_session_panel_keeps_rich_markdown_after_focus_changes() -> Result<()> {
+    let mut app = crate::app::test_support::make_test_app().await;
+    let thread_id = codex_protocol::ThreadId::new();
+    app.agents_overview.main_panel_thread_id = Some(thread_id);
+    let cell: Arc<dyn HistoryCell> = Arc::new(crate::history_cell::AgentMarkdownCell::new(
+        "**formatted assistant answer**".to_string(),
+        &app.config.cwd,
+    ));
+    app.transcript_cells = vec![cell];
+
+    app.preserve_current_session_transcript(thread_id);
+
+    let area = Rect::new(0, 0, 60, 8);
+    let mut buffer = Buffer::empty(area);
+    app.render_session_transcript(area, thread_id, &mut buffer);
+    let rendered = buffer_text(&buffer);
+    assert!(
+        rendered.contains("formatted assistant answer"),
+        "{rendered}"
+    );
+    assert!(
+        !rendered.contains("**formatted assistant answer**"),
+        "{rendered}"
+    );
+    assert!(
+        app.dynamic_panels
+            .panel_session_views
+            .contains_key(&thread_id)
+    );
+    Ok(())
+}

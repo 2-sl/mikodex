@@ -331,6 +331,10 @@ impl App {
                             .dynamic_panels
                             .panel_session_views
                             .contains_key(&thread_id)
+                            && !self
+                                .dynamic_panels
+                                .panel_session_errors
+                                .contains_key(&thread_id)
                             && self.dynamic_panels.panel_session_loads.insert(thread_id) =>
                     {
                         self.app_event_tx
@@ -1395,40 +1399,46 @@ impl App {
                     continue;
                 }
             }
-            let (title, body, scroll) = match placement.panel.content {
+            if let super::panel_layout::PanelContent::Session(thread_id) = placement.panel.content {
+                if active_conversation == placement.panel.id {
+                    continue;
+                }
+                if self.side_companions.contains_key(&thread_id) {
+                    self.paint_session_companion_panel(
+                        placement.area,
+                        placement.panel.id.label(),
+                        thread_id,
+                        frame,
+                        frames,
+                    );
+                    continue;
+                }
+                self.paint_session_transcript_panel(
+                    placement.area,
+                    placement.panel.id.label(),
+                    thread_id,
+                    frame,
+                    focused,
+                );
+                continue;
+            }
+            let (title, body) = match placement.panel.content {
                 super::panel_layout::PanelContent::Empty => (
                     placement.panel.id.label(),
-                    vec!["Empty panel".to_string(), "Use /layout add terminal or /layout add session <thread-id> to add content.".to_string()],
-                    0,
+                    vec![
+                        "Empty panel".to_string(),
+                        "Use /layout add terminal or /layout add session <thread-id> to add content."
+                            .to_string(),
+                    ],
                 ),
-                super::panel_layout::PanelContent::Session(thread_id) => {
-                    if active_conversation == placement.panel.id {
-                        continue;
-                    }
-                    if self.side_companions.contains_key(&thread_id) {
-                        self.paint_session_companion_panel(
-                            placement.area,
-                            placement.panel.id.label(),
-                            thread_id,
-                            frame,
-                            frames,
-                        );
-                        continue;
-                    }
-                    let lines = self.dynamic_panels.panel_session_views.get(&thread_id).cloned().unwrap_or_else(|| vec![
-                        if self.dynamic_panels.panel_session_loads.contains(&thread_id) {
-                            "Loading session...".to_string()
-                        } else {
-                            "Focus this panel to open the session.".to_string()
-                        }
-                    ]);
-                    let scroll = self.dynamic_panels.panel_session_scroll.get(&thread_id).copied().unwrap_or(0);
-                    (placement.panel.id.label(), lines, scroll)
-                }
                 super::panel_layout::PanelContent::Terminal(id) => (
                     format!("Terminal {id}"),
-                    vec![self.dynamic_panels.panel_terminal_errors.get(&id).cloned().unwrap_or_else(|| "Starting shell...".to_string())],
-                    0,
+                    vec![self
+                        .dynamic_panels
+                        .panel_terminal_errors
+                        .get(&id)
+                        .cloned()
+                        .unwrap_or_else(|| "Starting shell...".to_string())],
                 ),
                 _ => continue,
             };
@@ -1446,9 +1456,83 @@ impl App {
                 .iter()
                 .map(|line| ratatui::text::Line::from(line.as_str()))
                 .collect::<Vec<_>>();
-            ratatui::widgets::Paragraph::new(lines)
-                .scroll((scroll, 0))
-                .render(inner, frame.buffer);
+            ratatui::widgets::Paragraph::new(lines).render(inner, frame.buffer);
+        }
+    }
+
+    fn paint_session_transcript_panel(
+        &mut self,
+        area: Rect,
+        title: String,
+        thread_id: codex_protocol::ThreadId,
+        frame: &mut Frame<'_>,
+        focused: bool,
+    ) {
+        if area.is_empty() {
+            return;
+        }
+        let style = if focused {
+            ratatui::style::Style::default().fg(ratatui::style::Color::Cyan)
+        } else {
+            ratatui::style::Style::default().fg(ratatui::style::Color::DarkGray)
+        };
+        let block = ratatui::widgets::Block::bordered()
+            .title(format!(" {title} "))
+            .border_style(style);
+        let inner = block.inner(area);
+        block.render(area, frame.buffer);
+        let placements = self.render_session_transcript(inner, thread_id, frame.buffer);
+        frame.image_placements.extend(placements);
+    }
+
+    fn render_session_transcript(
+        &mut self,
+        area: Rect,
+        thread_id: codex_protocol::ThreadId,
+        buffer: &mut ratatui::buffer::Buffer,
+    ) -> Vec<ImagePlacement> {
+        if area.is_empty() {
+            return Vec::new();
+        }
+        let mode = self.chat_widget.history_render_mode();
+        let mouse_scroll_speed = self.local_settings.tui.mouse_scroll_speed.unwrap_or(1.0);
+        let copy_on_select = self.local_settings.copy_on_select();
+        let copy_on_select_clear_selection = self.local_settings.tui.copy_on_select_clear_selection;
+        let collapse_turn_details = self.local_settings.tui.collapse_turn_details;
+        if let Some(transcript) = self.dynamic_panels.panel_session_views.get_mut(&thread_id) {
+            transcript
+                .view
+                .set_presentation(transcript.view.is_detailed(), mode);
+            transcript.view.mouse_scroll_speed = mouse_scroll_speed;
+            transcript.view.copy_on_select = copy_on_select;
+            transcript.view.copy_on_select_clear_selection = copy_on_select_clear_selection;
+            transcript.view.agent_links = self.transcript_view.agent_links;
+            crate::markdown_render::preferences::with_visible_local_paths(|| {
+                transcript.view.render_parked(
+                    area,
+                    buffer,
+                    &transcript.cells,
+                    /*active*/ None,
+                    /*auxiliary*/ &[],
+                    collapse_turn_details,
+                );
+            });
+            transcript.view.image_placements()
+        } else {
+            let message = self
+                .dynamic_panels
+                .panel_session_errors
+                .get(&thread_id)
+                .cloned()
+                .unwrap_or_else(|| {
+                    if self.dynamic_panels.panel_session_loads.contains(&thread_id) {
+                        "Loading session...".to_string()
+                    } else {
+                        "Session transcript is not available yet.".to_string()
+                    }
+                });
+            ratatui::widgets::Paragraph::new(message).render(area, buffer);
+            Vec::new()
         }
     }
 
@@ -1486,8 +1570,8 @@ impl App {
                 /*watch_only*/ false,
             );
         } else {
-            ratatui::widgets::Paragraph::new("Session will be restored when focused.")
-                .render(inner, frame.buffer);
+            let placements = self.render_session_transcript(inner, thread_id, frame.buffer);
+            frame.image_placements.extend(placements);
         }
     }
 
@@ -1531,6 +1615,21 @@ impl App {
         let size = tui.prepare_draw_size()?;
         let rendered_area = self.render_owned_transcript(tui, size)?;
         self.draw_pet_images(tui, size, rendered_area)
+    }
+
+    fn scroll_session_transcript(
+        &mut self,
+        thread_id: codex_protocol::ThreadId,
+        kind: MouseEventKind,
+    ) {
+        let rows = match kind {
+            MouseEventKind::ScrollUp => -3,
+            MouseEventKind::ScrollDown => 3,
+            _ => return,
+        };
+        if let Some(transcript) = self.dynamic_panels.panel_session_views.get_mut(&thread_id) {
+            transcript.view.scroll(&transcript.cells, rows);
+        }
     }
 
     /// Keep modal input ownership while allowing selection, copying, and disclosure in the visible transcript.
@@ -1577,29 +1676,7 @@ impl App {
                         if self.side_companions.contains_key(&thread_id) {
                             self.handle_passive_transcript_event(tui, thread_id, event);
                         } else {
-                            let scroll = self
-                                .dynamic_panels
-                                .panel_session_scroll
-                                .entry(thread_id)
-                                .or_default();
-                            match mouse.kind {
-                                MouseEventKind::ScrollUp => *scroll = scroll.saturating_sub(3),
-                                MouseEventKind::ScrollDown => {
-                                    let max = self
-                                        .dynamic_panels
-                                        .panel_session_views
-                                        .get(&thread_id)
-                                        .map_or(0, |lines| {
-                                            lines
-                                                .len()
-                                                .saturating_sub(placement.area.height as usize)
-                                        })
-                                        .min(usize::from(u16::MAX))
-                                        as u16;
-                                    *scroll = scroll.saturating_add(3).min(max);
-                                }
-                                _ => {}
-                            }
+                            self.scroll_session_transcript(thread_id, mouse.kind);
                         }
                         tui.frame_requester().schedule_frame();
                         return Ok(true);
@@ -1616,27 +1693,7 @@ impl App {
                 if panel.id.is_dynamic() && !panel.is_conversation() {
                     self.focus_panel(panel.id);
                     if let super::panel_layout::PanelContent::Session(thread_id) = panel.content {
-                        let scroll = self
-                            .dynamic_panels
-                            .panel_session_scroll
-                            .entry(thread_id)
-                            .or_default();
-                        match mouse.kind {
-                            MouseEventKind::ScrollUp => *scroll = scroll.saturating_sub(3),
-                            MouseEventKind::ScrollDown => {
-                                let max = self
-                                    .dynamic_panels
-                                    .panel_session_views
-                                    .get(&thread_id)
-                                    .map_or(0, |lines| {
-                                        lines.len().saturating_sub(placement.area.height as usize)
-                                    })
-                                    .min(usize::from(u16::MAX))
-                                    as u16;
-                                *scroll = scroll.saturating_add(3).min(max);
-                            }
-                            _ => {}
-                        }
+                        self.scroll_session_transcript(thread_id, mouse.kind);
                     }
                     tui.frame_requester().schedule_frame();
                     return Ok(true);
