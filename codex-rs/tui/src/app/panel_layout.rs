@@ -2014,6 +2014,38 @@ mod mikodex_panel_layout_tests {
     }
 
     #[test]
+    fn mikodex_layout_editor_selects_drags_and_removes_terminal_panels() {
+        let mut editor = PanelLayoutEditor::new(Some("columns(main,terminal-17)"), false);
+        let area = Rect::new(0, 0, 120, 36);
+        let mut buffer = Buffer::empty(area);
+        editor.render(area, &mut buffer);
+
+        let terminal = PanelId::Terminal(17);
+        let terminal_area = editor.pane_areas[&terminal];
+        let main_area = editor.pane_areas[&PanelId::Main];
+        editor.handle_mouse(
+            MouseEventKind::Down(MouseButton::Left),
+            terminal_area.x + 1,
+            terminal_area.y + 1,
+        );
+        assert_eq!(editor.selected, terminal);
+        assert_eq!(editor.dragging, Some(terminal));
+
+        let target_x = main_area.x + 1;
+        let target_y = main_area.y + main_area.height / 2;
+        editor.handle_mouse(MouseEventKind::Drag(MouseButton::Left), target_x, target_y);
+        assert_eq!(editor.drop_hint, Some((PanelId::Main, DropPlacement::Left)));
+        editor.handle_mouse(MouseEventKind::Up(MouseButton::Left), target_x, target_y);
+        assert!(contains_panel(&editor.tree, terminal));
+
+        editor.handle_key(crossterm::event::KeyEvent::new(
+            KeyCode::Delete,
+            crossterm::event::KeyModifiers::NONE,
+        ));
+        assert!(!contains_panel(&editor.tree, terminal));
+    }
+
+    #[test]
     fn mikodex_layout_editor_mouse_drag_splits_a_pane_and_resizes_a_divider() {
         let mut editor = PanelLayoutEditor::new(None, false);
         editor.preview_area = Rect::new(0, 0, 101, 30);

@@ -1540,6 +1540,12 @@ impl App {
         app_server: &mut AppServerSession,
         event: &TuiEvent,
     ) -> Result<bool> {
+        if matches!(
+            self.overlay.as_ref(),
+            Some(crate::pager_overlay::Overlay::PanelLayoutEditor(_))
+        ) {
+            return Ok(false);
+        }
         if self.handle_panel_terminal_event(tui, event) {
             return Ok(true);
         }

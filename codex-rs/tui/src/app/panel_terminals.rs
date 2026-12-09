@@ -143,10 +143,7 @@ impl App {
             .as_deref()
             .or(self.harness_overrides.cwd.as_deref())
             .unwrap_or(&self.launch_cwd);
-        let env = HashMap::from([
-            ("TERM".to_string(), "xterm-256color".to_string()),
-            ("COLORTERM".to_string(), "truecolor".to_string()),
-        ]);
+        let env = panel_terminal_environment();
         let arg0 = None;
         let spawned = codex_utils_pty::spawn_pty_process(
             program,
@@ -234,6 +231,18 @@ impl App {
     }
 }
 
+fn panel_terminal_environment() -> HashMap<String, String> {
+    let mut env = std::env::vars().collect::<HashMap<_, _>>();
+    #[cfg(windows)]
+    {
+        env.retain(|name, _| !name.eq_ignore_ascii_case("TERM"));
+        env.retain(|name, _| !name.eq_ignore_ascii_case("COLORTERM"));
+    }
+    env.insert("TERM".to_string(), "xterm-256color".to_string());
+    env.insert("COLORTERM".to_string(), "truecolor".to_string());
+    env
+}
+
 fn shell_command() -> (OsString, Vec<String>) {
     #[cfg(windows)]
     {
@@ -271,8 +280,29 @@ fn powershell_program_from_system_roots(roots: impl IntoIterator<Item = OsString
 
 #[cfg(all(test, windows))]
 mod powershell_tests {
-    use super::powershell_program_from_system_roots;
+    use super::{panel_terminal_environment, powershell_program_from_system_roots};
     use std::ffi::OsString;
+
+    #[test]
+    fn mikodex_panel_terminal_preserves_windows_environment() {
+        let env = panel_terminal_environment();
+
+        for key in ["SystemRoot", "WINDIR", "PATH", "TEMP", "TMP", "USERPROFILE"] {
+            if let Ok(expected) = std::env::var(key) {
+                let actual = env
+                    .iter()
+                    .find(|(name, _)| name.eq_ignore_ascii_case(key))
+                    .map(|(_, value)| value);
+                assert_eq!(
+                    actual,
+                    Some(&expected),
+                    "environment variable {key} was lost"
+                );
+            }
+        }
+        assert_eq!(env.get("TERM").map(String::as_str), Some("xterm-256color"));
+        assert_eq!(env.get("COLORTERM").map(String::as_str), Some("truecolor"));
+    }
 
     #[test]
     fn mikodex_panel_terminal_resolves_powershell_from_system_root() {

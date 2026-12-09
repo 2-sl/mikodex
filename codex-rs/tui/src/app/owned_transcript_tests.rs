@@ -2128,6 +2128,34 @@ async fn fullscreen_composer_mouse_copy_and_input_ownership() -> Result<()> {
 }
 
 #[tokio::test]
+async fn mikodex_layout_editor_keeps_mouse_and_delete_input_from_focused_terminal() -> Result<()> {
+    let (mut app, _events, _operations) = make_test_app_with_channels().await;
+    let layout = "columns(main,terminal-17)";
+    app.local_settings.tui.sidebar.layout = Some(layout.to_string());
+    app.focus_panel(crate::app::panel_layout::PanelId::Terminal(17));
+    app.overlay = Some(crate::pager_overlay::Overlay::PanelLayoutEditor(
+        crate::app::panel_layout::PanelLayoutEditor::new(Some(layout), false),
+    ));
+
+    let mut app_server = Box::pin(crate::start_embedded_app_server_for_picker(&app.config)).await?;
+    let mut tui = crate::tui::test_support::make_test_tui()?;
+    let events = [
+        mouse(Down(Left), 5, 5),
+        TuiEvent::Key(crossterm::event::KeyEvent::new(
+            crossterm::event::KeyCode::Delete,
+            crossterm::event::KeyModifiers::NONE,
+        )),
+    ];
+    for event in events {
+        assert!(!app.handle_owned_transcript_event(&mut tui, &mut app_server, &event)?);
+    }
+
+    app_server.shutdown().await?;
+    tui.set_owned_screen(/*owned*/ false)?;
+    Ok(())
+}
+
+#[tokio::test]
 async fn user_turn_redraw_handles_terminal_shrink_without_resize_event() -> Result<()> {
     let (mut app, _events, mut ops) = make_test_app_with_channels().await;
     attach_thread(&mut app, ThreadId::new());
