@@ -239,6 +239,46 @@ impl App {
         Ok(())
     }
 
+    pub(super) fn handle_panel_direction_focus(
+        &mut self,
+        tui: &mut tui::Tui,
+        key: KeyEvent,
+    ) -> bool {
+        let Some(direction) = super::panel_layout::PanelDirection::from_key(key) else {
+            return false;
+        };
+        if self.overlay.is_some()
+            || !self.chat_widget.can_launch_external_editor()
+            || self.key_chord_matcher.is_pending()
+        {
+            return false;
+        }
+        let Some(dock) = agents_overview_dock::layout(self, tui.terminal.viewport_area) else {
+            return false;
+        };
+        if key.kind != KeyEventKind::Press {
+            return true;
+        }
+        let Some(target) = dock.directional_neighbor(self.focused_panel_id(), direction) else {
+            // The chord remains reserved at the edge, so an embedded shell does not receive it.
+            return true;
+        };
+        if target.is_conversation() {
+            self.app_event_tx
+                .send(crate::app_event::AppEvent::FocusConversationPanel { panel_id: target });
+        } else {
+            self.focus_panel(target);
+        }
+        self.cancel_pending_key_chord();
+        tui.frame_requester().schedule_frame();
+        self.chat_widget.suppress_current_view_key_until_release(
+            KeyBinding::from_event(key),
+            Instant::now(),
+            ActivationKeySuppression::ViewTransition,
+        );
+        true
+    }
+
     pub(super) async fn handle_dock_arrow_focus(
         &mut self,
         tui: &mut tui::Tui,
@@ -645,4 +685,98 @@ fn clear_transcript_interaction(view: &mut TranscriptView, cells: &[Arc<dyn Hist
     view.end_selection(cells);
     view.cancel_search();
     view.clear_activity_focus();
+}
+
+#[cfg(test)]
+mod mikodex_panel_direction_focus_tests {
+    use crate::app::panel_layout::PanelId;
+    use crate::app_event_sender::AppEventSender;
+    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+    use ratatui::layout::Size;
+
+    #[tokio::test]
+    async fn mikodex_panel_direction_shortcut_moves_with_nonempty_draft()
+    -> color_eyre::eyre::Result<()> {
+        let (mut app, _events, _operations) =
+            crate::app::tests::make_test_app_with_channels().await;
+        app.local_settings.tui.sidebar.command_list = true;
+        app.local_settings.tui.sidebar.layout = Some("rows(main,command-list)".to_string());
+        app.focus_panel(PanelId::Main);
+        app.chat_widget.apply_external_edit("x".to_string());
+        assert_eq!(app.chat_widget.composer_text_with_pending(), "x");
+
+        let mut app_server =
+            Box::pin(crate::start_embedded_app_server_for_picker(&app.config)).await?;
+        let mut tui = crate::tui::test_support::make_test_tui_with_size(Size::new(120, 40))?;
+        tui.set_owned_screen(true)?;
+        app.handle_tui_event(
+            &mut tui,
+            &mut app_server,
+            crate::tui::TuiEvent::Key(KeyEvent::new(
+                KeyCode::Down,
+                KeyModifiers::CONTROL | KeyModifiers::ALT | KeyModifiers::SHIFT,
+            )),
+        )
+        .await?;
+
+        assert!(app.is_panel_focused(PanelId::CommandList));
+        assert_eq!(app.chat_widget.composer_text_with_pending(), "x");
+        app_server.shutdown().await?;
+        tui.set_owned_screen(false)?;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn mikodex_panel_direction_shortcut_activates_session_and_focuses_terminal() {
+        let (mut app, _events, _operations) =
+            crate::app::tests::make_test_app_with_channels().await;
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        app.app_event_tx = AppEventSender::new(tx);
+        let session_id = codex_protocol::ThreadId::from_u128(0x515);
+        app.local_settings.tui.sidebar.layout = Some(format!("columns(main,session-{session_id})"));
+        app.focus_panel(PanelId::Main);
+        let mut tui = crate::tui::test_support::make_test_tui_with_size(Size::new(120, 40))
+            .expect("test terminal");
+        tui.set_owned_screen(true)
+            .expect("own test terminal screen");
+
+        assert!(app.overlay.is_none(), "test starts without an overlay");
+        assert!(
+            app.chat_widget.can_launch_external_editor(),
+            "test starts without composer popup"
+        );
+        assert!(
+            !app.key_chord_matcher.is_pending(),
+            "test starts without pending chord"
+        );
+        assert!(
+            crate::app::agents_overview_dock::layout(&app, tui.terminal.viewport_area).is_some(),
+            "custom session layout should be available"
+        );
+
+        let modifiers = KeyModifiers::CONTROL | KeyModifiers::ALT | KeyModifiers::SHIFT;
+        assert!(
+            app.handle_panel_direction_focus(&mut tui, KeyEvent::new(KeyCode::Right, modifiers),)
+        );
+        assert!(matches!(
+            rx.try_recv(),
+            Ok(crate::app_event::AppEvent::FocusConversationPanel {
+                panel_id: PanelId::Session(thread_id)
+            }) if thread_id == session_id
+        ));
+
+        app.local_settings.tui.sidebar.layout = Some("columns(main,terminal-7)".to_string());
+        app.focus_panel(PanelId::Main);
+        assert!(
+            app.handle_panel_direction_focus(&mut tui, KeyEvent::new(KeyCode::Right, modifiers),)
+        );
+        assert!(app.is_panel_focused(PanelId::Terminal(7)));
+        assert!(
+            app.handle_panel_direction_focus(&mut tui, KeyEvent::new(KeyCode::Right, modifiers),)
+        );
+        assert!(app.is_panel_focused(PanelId::Terminal(7)));
+
+        tui.set_owned_screen(false)
+            .expect("release test terminal screen");
+    }
 }

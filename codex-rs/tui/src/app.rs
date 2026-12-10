@@ -1025,6 +1025,11 @@ impl App {
         if self.handle_command_reference_scroll(tui, &event) {
             return Ok(AppRunControl::Continue);
         }
+        if let TuiEvent::Key(key) = &event
+            && self.handle_panel_direction_focus(tui, *key)
+        {
+            return Ok(AppRunControl::Continue);
+        }
         if matches!(&event, TuiEvent::Key(key) if key.kind != KeyEventKind::Release)
             || matches!(&event, TuiEvent::Paste(text) if !text.is_empty())
             || matches!(&event, TuiEvent::Mouse(mouse) if mouse.kind != crossterm::event::MouseEventKind::Moved)

@@ -37,6 +37,8 @@ state with an installed Codex.
   side chat, and command reference. The right reference scrolls with Up and
   Down when focused. Enter in the Agent Command Center still opens the selected
   session; arrows keep editing a nonempty draft while chat has focus.
+  In any panel layout, `Ctrl+Alt+Shift+Arrow` focuses the nearest visible panel in that
+  direction, even when the chat draft contains text.
 - **Resizable sidebars.** Drag either default dock divider with the mouse, or use
   the keyboard controls below. Mikodex saves each width in your user config.
 - **Custom panel layouts.** Arrange the main chat, Agent Command Center, command

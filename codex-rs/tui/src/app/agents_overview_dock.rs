@@ -3,7 +3,7 @@
 use super::App;
 use super::agents_overview::{AGENTS_OVERVIEW_VIEW_ID, DetailsDividerDrag};
 use super::agents_overview_view::AgentsOverviewView;
-use super::panel_layout::{self, PanelId, ResolvedLayout, Separator};
+use super::panel_layout::{self, PanelDirection, PanelId, ResolvedLayout, Separator};
 use super::panel_separators::{self, VerticalJunction};
 use crate::key_hint::KeyBindingListExt;
 use crate::legacy_core::config::edit::ConfigEdit;
@@ -77,6 +77,14 @@ impl AgentsOverviewDockLayout {
 
     pub(super) fn has_panel(&self, id: PanelId) -> bool {
         self.panels.has_panel(id)
+    }
+
+    pub(super) fn directional_neighbor(
+        &self,
+        from: PanelId,
+        direction: PanelDirection,
+    ) -> Option<PanelId> {
+        self.panels.directional_neighbor(from, direction)
     }
 
     pub(super) fn panels(&self) -> &[super::panel_layout::PanelPlacement] {

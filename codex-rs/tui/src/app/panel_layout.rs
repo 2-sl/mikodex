@@ -1,5 +1,7 @@
 use super::App;
-use crossterm::event::{KeyCode, KeyEventKind, MouseButton, MouseEventKind};
+use crossterm::event::{
+    KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEventKind,
+};
 use ratatui::buffer::Buffer;
 use ratatui::layout::{Constraint, Direction, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
@@ -17,6 +19,29 @@ const MAX_PANELS: usize = 32;
 pub(crate) enum Axis {
     Columns,
     Rows,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PanelDirection {
+    Left,
+    Right,
+    Up,
+    Down,
+}
+
+impl PanelDirection {
+    pub(crate) fn from_key(key: KeyEvent) -> Option<Self> {
+        if key.modifiers != (KeyModifiers::CONTROL | KeyModifiers::ALT | KeyModifiers::SHIFT) {
+            return None;
+        }
+        match key.code {
+            KeyCode::Left => Some(Self::Left),
+            KeyCode::Right => Some(Self::Right),
+            KeyCode::Up => Some(Self::Up),
+            KeyCode::Down => Some(Self::Down),
+            _ => None,
+        }
+    }
 }
 
 /// Stable panel identity. Built-in panels keep their readable names; user panels encode their
@@ -75,6 +100,10 @@ impl PanelId {
 
     pub(crate) fn is_dynamic(self) -> bool {
         matches!(self, Self::Session(_) | Self::Empty(_) | Self::Terminal(_))
+    }
+
+    pub(crate) fn is_conversation(self) -> bool {
+        self.instance().is_conversation()
     }
 
     const ALL: [Self; 4] = [
@@ -297,6 +326,160 @@ impl ResolvedLayout {
         }
         layout
     }
+
+    pub(crate) fn directional_neighbor(
+        &self,
+        from: PanelId,
+        direction: PanelDirection,
+    ) -> Option<PanelId> {
+        let origin = self
+            .panels
+            .iter()
+            .find(|placement| placement.panel.id == from && !placement.area.is_empty())?;
+        let origin_area = origin.area;
+        let origin_center_x = doubled_center(origin_area.x, origin_area.width);
+        let origin_center_y = doubled_center(origin_area.y, origin_area.height);
+
+        self.panels
+            .iter()
+            .enumerate()
+            .filter_map(|(index, candidate)| {
+                let area = candidate.area;
+                if candidate.panel.id == from || area.is_empty() {
+                    return None;
+                }
+                let center_x = doubled_center(area.x, area.width);
+                let center_y = doubled_center(area.y, area.height);
+                let (is_forward, primary_gap, cross_overlap, cross_gap, cross_center_delta) =
+                    match direction {
+                        PanelDirection::Left => {
+                            let (_, gap) = interval_metrics(
+                                origin_area.x,
+                                origin_area.width,
+                                area.x,
+                                area.width,
+                            );
+                            let (cross_overlap, cross_gap) = interval_metrics(
+                                origin_area.y,
+                                origin_area.height,
+                                area.y,
+                                area.height,
+                            );
+                            (
+                                center_x < origin_center_x,
+                                gap,
+                                cross_overlap,
+                                cross_gap,
+                                center_y.abs_diff(origin_center_y),
+                            )
+                        }
+                        PanelDirection::Right => {
+                            let (_, gap) = interval_metrics(
+                                origin_area.x,
+                                origin_area.width,
+                                area.x,
+                                area.width,
+                            );
+                            let (cross_overlap, cross_gap) = interval_metrics(
+                                origin_area.y,
+                                origin_area.height,
+                                area.y,
+                                area.height,
+                            );
+                            (
+                                center_x > origin_center_x,
+                                gap,
+                                cross_overlap,
+                                cross_gap,
+                                center_y.abs_diff(origin_center_y),
+                            )
+                        }
+                        PanelDirection::Up => {
+                            let (_, gap) = interval_metrics(
+                                origin_area.y,
+                                origin_area.height,
+                                area.y,
+                                area.height,
+                            );
+                            let (cross_overlap, cross_gap) = interval_metrics(
+                                origin_area.x,
+                                origin_area.width,
+                                area.x,
+                                area.width,
+                            );
+                            (
+                                center_y < origin_center_y,
+                                gap,
+                                cross_overlap,
+                                cross_gap,
+                                center_x.abs_diff(origin_center_x),
+                            )
+                        }
+                        PanelDirection::Down => {
+                            let (_, gap) = interval_metrics(
+                                origin_area.y,
+                                origin_area.height,
+                                area.y,
+                                area.height,
+                            );
+                            let (cross_overlap, cross_gap) = interval_metrics(
+                                origin_area.x,
+                                origin_area.width,
+                                area.x,
+                                area.width,
+                            );
+                            (
+                                center_y > origin_center_y,
+                                gap,
+                                cross_overlap,
+                                cross_gap,
+                                center_x.abs_diff(origin_center_x),
+                            )
+                        }
+                    };
+                if !is_forward {
+                    return None;
+                }
+                let score = (
+                    cross_overlap == 0,
+                    primary_gap,
+                    std::cmp::Reverse(cross_overlap),
+                    cross_gap,
+                    cross_center_delta,
+                    index,
+                );
+                Some((score, candidate.panel.id))
+            })
+            .min_by_key(|(score, _)| *score)
+            .map(|(_, panel)| panel)
+    }
+}
+
+fn doubled_center(start: u16, length: u16) -> i32 {
+    i32::from(start) * 2 + i32::from(length)
+}
+
+fn interval_metrics(
+    first_start: u16,
+    first_length: u16,
+    second_start: u16,
+    second_length: u16,
+) -> (u32, u32) {
+    let first_start = u32::from(first_start);
+    let first_end = first_start + u32::from(first_length);
+    let second_start = u32::from(second_start);
+    let second_end = second_start + u32::from(second_length);
+    let overlap = first_end
+        .min(second_end)
+        .saturating_sub(first_start.max(second_start));
+    let gap = if first_end <= second_start {
+        second_start - first_end
+    } else if second_end <= first_start {
+        first_start - second_end
+    } else {
+        0
+    };
+    (overlap, gap)
 }
 
 impl App {
@@ -2461,5 +2644,79 @@ mod mikodex_panel_layout_tests {
         assert_eq!(layout.area(PanelId::Main), Rect::new(0, 0, 30, 20));
         layout.set_panel_area(PanelId::SideSession, Rect::default());
         assert!(!layout.has_panel(PanelId::SideSession));
+    }
+
+    #[test]
+    fn mikodex_panel_direction_key_requires_ctrl_alt_shift_and_an_arrow() {
+        let modifiers = KeyModifiers::CONTROL | KeyModifiers::ALT | KeyModifiers::SHIFT;
+        for (code, expected) in [
+            (KeyCode::Left, PanelDirection::Left),
+            (KeyCode::Right, PanelDirection::Right),
+            (KeyCode::Up, PanelDirection::Up),
+            (KeyCode::Down, PanelDirection::Down),
+        ] {
+            assert_eq!(
+                PanelDirection::from_key(KeyEvent::new(code, modifiers)),
+                Some(expected)
+            );
+        }
+        assert_eq!(
+            PanelDirection::from_key(KeyEvent::new(KeyCode::Left, KeyModifiers::CONTROL)),
+            None
+        );
+        assert_eq!(
+            PanelDirection::from_key(KeyEvent::new(KeyCode::Left, KeyModifiers::ALT)),
+            None
+        );
+        assert_eq!(
+            PanelDirection::from_key(KeyEvent::new(KeyCode::Char('h'), modifiers)),
+            None
+        );
+    }
+
+    #[test]
+    fn mikodex_panel_direction_focus_uses_nearest_geometry_without_wrapping() {
+        let session = PanelId::Session(ThreadId::from_u128(0x514));
+        let layout = ResolvedLayout::from_areas([
+            (PanelId::Main, Rect::new(0, 0, 40, 20)),
+            (PanelId::AgentCommandCenter, Rect::new(41, 0, 20, 9)),
+            (PanelId::CommandList, Rect::new(41, 10, 20, 10)),
+            (session, Rect::new(62, 0, 20, 20)),
+            (PanelId::Terminal(7), Rect::new(0, 21, 40, 9)),
+            (PanelId::Empty(2), Rect::new(41, 21, 41, 9)),
+        ]);
+
+        assert_eq!(
+            layout.directional_neighbor(PanelId::Main, PanelDirection::Right),
+            Some(PanelId::CommandList)
+        );
+        assert_eq!(
+            layout.directional_neighbor(PanelId::Main, PanelDirection::Down),
+            Some(PanelId::Terminal(7))
+        );
+        assert_eq!(
+            layout.directional_neighbor(PanelId::CommandList, PanelDirection::Left),
+            Some(PanelId::Main)
+        );
+        assert_eq!(
+            layout.directional_neighbor(PanelId::Terminal(7), PanelDirection::Up),
+            Some(PanelId::Main)
+        );
+        assert_eq!(
+            layout.directional_neighbor(session, PanelDirection::Left),
+            Some(PanelId::CommandList)
+        );
+        assert_eq!(
+            layout.directional_neighbor(PanelId::Main, PanelDirection::Left),
+            None
+        );
+        assert_eq!(
+            layout.directional_neighbor(PanelId::Main, PanelDirection::Up),
+            Some(PanelId::AgentCommandCenter)
+        );
+        assert_eq!(
+            layout.directional_neighbor(session, PanelDirection::Right),
+            None
+        );
     }
 }
