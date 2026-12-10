@@ -27,7 +27,8 @@ impl App {
             return;
         };
         let threads = self
-            .agents_overview
+            .threads
+            .overview
             .threads
             .values()
             .flatten()

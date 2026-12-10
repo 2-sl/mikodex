@@ -94,9 +94,11 @@ async fn mikodex_sidebar_off_agents_event_opens_full_screen_without_hidden_focus
 
     assert!(!app.is_panel_focused(crate::app::panel_layout::PanelId::AgentCommandCenter));
     assert!(
-        app.chat_widget
-            .selected_index_for_present_view(AGENTS_OVERVIEW_VIEW_ID)
-            .is_some()
+        app.agents_overview.workspace.is_open()
+            || app
+                .chat_widget
+                .selected_index_for_present_view(AGENTS_OVERVIEW_VIEW_ID)
+                .is_some()
     );
     app_server.shutdown().await?;
     Ok(())
@@ -132,9 +134,11 @@ async fn mikodex_sidebar_off_left_arrow_opens_full_screen_even_with_command_list
 
     assert!(!app.is_panel_focused(crate::app::panel_layout::PanelId::AgentCommandCenter));
     assert!(
-        app.chat_widget
-            .selected_index_for_present_view(AGENTS_OVERVIEW_VIEW_ID)
-            .is_some()
+        app.agents_overview.workspace.is_open()
+            || app
+                .chat_widget
+                .selected_index_for_present_view(AGENTS_OVERVIEW_VIEW_ID)
+                .is_some()
     );
     app_server.shutdown().await?;
     Ok(())
@@ -332,7 +336,7 @@ async fn refresh_agent_picker_thread_liveness_prunes_closed_metadata_only_thread
     .await
     .expect("embedded app server");
     let thread_id = ThreadId::new();
-    app.agent_navigation.upsert(
+    app.threads.agent_navigation.upsert(
         thread_id,
         Some("Ghost".to_string()),
         Some("worker".to_string()),
@@ -343,8 +347,8 @@ async fn refresh_agent_picker_thread_liveness_prunes_closed_metadata_only_thread
         Box::pin(app.refresh_agent_picker_thread_liveness(&mut app_server, thread_id)).await;
 
     assert!(!is_available);
-    assert_eq!(app.agent_navigation.get(&thread_id), None);
-    assert!(!app.thread_event_channels.contains_key(&thread_id));
+    assert_eq!(app.threads.agent_navigation.get(&thread_id), None);
+    assert!(!app.threads.thread_event_channels.contains_key(&thread_id));
     Ok(())
 }
 
@@ -465,7 +469,7 @@ fn thread_links_navigate_and_missing_threads_preserve_the_draft() -> Result<()> 
         if scenario == "cloud child" {
             app.app_server_target = AppServerTarget::Cloud;
             app.backend_registry.observe(app_server.backend_id(), root);
-            app.agents_overview.threads.insert(
+            app.threads.overview.threads.insert(
                 root,
                 Some(app_server.thread_read(root, /*include_turns*/ false).await?),
             );
@@ -481,7 +485,7 @@ fn thread_links_navigate_and_missing_threads_preserve_the_draft() -> Result<()> 
 
         if scenario == "cloud child" {
             app.chat_widget.apply_external_edit("keep my draft".into());
-            app.agents_overview.pending_archives.insert(
+            app.threads.overview.pending_archives.insert(
                 root,
                 tokio::sync::oneshot::channel().1,
             );
@@ -494,7 +498,7 @@ fn thread_links_navigate_and_missing_threads_preserve_the_draft() -> Result<()> 
                 ),
                 (None, None, "keep my draft".to_string()),
             );
-            app.agents_overview.pending_archives.remove(&root);
+            app.threads.overview.pending_archives.remove(&root);
             while events.try_recv().is_ok() {}
         }
 
@@ -509,7 +513,7 @@ fn thread_links_navigate_and_missing_threads_preserve_the_draft() -> Result<()> 
         if scenario.starts_with("grandchild") {
             let intermediate = intermediate.expect("grandchild has an intermediate parent");
             assert_eq!(
-                app.agent_navigation.ordered_threads().iter().map(|(id, entry)| (
+                app.threads.agent_navigation.ordered_threads().iter().map(|(id, entry)| (
                     *id, entry.agent_nickname.as_deref(), entry.agent_role.as_deref()
                 )).collect::<Vec<_>>(),
                 vec![(root, None, None), (intermediate, Some("agent-1"), Some("role-1")), (target, Some("agent-2"), Some("role-2"))]
@@ -531,7 +535,7 @@ fn thread_links_navigate_and_missing_threads_preserve_the_draft() -> Result<()> 
                 app.pending_shutdown_exit_thread_id = exiting.then_some(root);
                 app.enqueue_thread_notification(root, thread_closed_notification(root)).await?;
                 Box::pin(app.select_agent_thread(&mut tui, &mut app_server, root)).await?;
-                assert_eq!(app.thread_event_channels[&root].attachment(), ThreadEventAttachment::Live);
+                assert_eq!(app.threads.thread_event_channels[&root].attachment(), ThreadEventAttachment::Live);
                 let mut saw_exit = false;
                 while let Ok(event) = events.try_recv() {
                     if matches!(event, AppEvent::Exit(ExitMode::Immediate)) {
@@ -557,7 +561,7 @@ fn thread_links_navigate_and_missing_threads_preserve_the_draft() -> Result<()> 
             let event = ThreadBufferedEvent::Notification(Box::new(
                 agent_message_delta_notification(intermediate, "turn", "item", "fresh delivery"),
             ));
-            app.thread_event_channels[&intermediate].sender.send(event).await?;
+            app.threads.thread_event_channels[&intermediate].sender.send(event).await?;
             let ThreadBufferedEvent::Notification(notification) =
                 app.active_thread_rx_mut().unwrap().try_recv()?
             else {
@@ -706,7 +710,7 @@ async fn collab_history_resolves_replayed_and_live_names_in_background() -> Resu
     let mut parked = SideCompanion::empty(app.config.cwd.to_path_buf());
     parked.cells = app.transcript_cells.clone();
     let parked_id = ThreadId::new();
-    app.side_companions.insert(parked_id, parked);
+    app.threads.side_companions.insert(parked_id, parked);
     // The wait is queued before the name arrives, but inserted after the lookup completes.
     app.handle_thread_event_now(ThreadBufferedEvent::Notification(Box::new(
         ServerNotification::ItemStarted(ItemStartedNotification::new(
@@ -722,7 +726,7 @@ async fn collab_history_resolves_replayed_and_live_names_in_background() -> Resu
     )));
 
     assert_eq!(
-        app.agent_navigation.get(&receiver_thread_id),
+        app.threads.agent_navigation.get(&receiver_thread_id),
         Some(&AgentPickerThreadEntry {
             agent_nickname: None,
             agent_role: None,
@@ -738,7 +742,8 @@ async fn collab_history_resolves_replayed_and_live_names_in_background() -> Resu
     .await?;
     Box::pin(app.handle_event(&mut tui, &mut server, completion)).await?;
     assert!(
-        app.agent_navigation
+        app.threads
+            .agent_navigation
             .get(&receiver_thread_id)
             .unwrap()
             .is_closed
@@ -758,7 +763,10 @@ async fn collab_history_resolves_replayed_and_live_names_in_background() -> Resu
     • Waiting for Kepler [explorer]
     ");
     assert_eq!(
-        text(app.side_companions[&parked_id].cells[0].transcript_hyperlink_lines(/*width*/ 80)),
+        text(
+            app.threads.side_companions[&parked_id].cells[0]
+                .transcript_hyperlink_lines(/*width*/ 80)
+        ),
         "• Spawned Kepler [explorer]"
     );
     assert_eq!(

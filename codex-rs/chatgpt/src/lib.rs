@@ -2,5 +2,5 @@
 
 pub mod apply_command;
 mod chatgpt_client;
+mod get_task;
 pub mod connectors;
-pub mod get_task;

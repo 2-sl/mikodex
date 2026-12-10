@@ -84,12 +84,34 @@ impl AgentsOverviewView {
         }
     }
 
+    fn render_opening_spinner(
+        &self,
+        opening: OpeningTask,
+        x: u16,
+        y: u16,
+        style: Style,
+        buf: &mut Buffer,
+    ) {
+        let glyph = self.dock_loading_glyph(opening.started_at);
+        // In reverse video the foreground supplies the selection fill.
+        let style = if style
+            .add_modifier
+            .contains(ratatui::style::Modifier::REVERSED)
+        {
+            style
+        } else {
+            style.fg(crate::style::accent_color_on(style.bg))
+        };
+        buf.set_string(x, y, glyph, style);
+    }
+
+    /// Returns whether the opening status has a visible slot, even before the spinner appears.
     pub(super) fn render_center_rows(
         &self,
         area: Rect,
         buf: &mut Buffer,
         progress_in_footer: bool,
-    ) {
+    ) -> bool {
         let row_width = area.width;
         let TaskListLayout {
             area,
@@ -103,7 +125,7 @@ impl AgentsOverviewView {
         let mut state = self.state();
         let viewport = state.scroll_area;
         if area.is_empty() {
-            return;
+            return false;
         }
         state.selection_offscreen = !entries.is_empty() && !page.contains(&selected);
         if entries.is_empty() {
@@ -129,22 +151,24 @@ impl AgentsOverviewView {
                 area,
                 buf,
             );
-            return;
+            return false;
         }
         let selected_style = if self.dock_focused == Some(false) {
             crate::style::quiet_workspace_style()
         } else {
             selection_style()
         };
-        let opening = state.opening_task.map(|task| task.thread_id);
+        let opening = state.opening_task;
+        let mut opening_visible = false;
         let status_for = |task: &AgentsOverviewRow| {
             let (status, dot) = Self::status(task);
-            let label = if opening == Some(task.thread_id) {
+            let opening = opening.filter(|opening| opening.thread_id == task.thread_id);
+            let label = if opening.is_some() {
                 "Opening…"
             } else {
                 status
             };
-            (label, dot)
+            (label, dot, opening)
         };
         let reference = chrono::Utc::now();
         let sort = if state.searching {
@@ -277,7 +301,7 @@ impl AgentsOverviewView {
                 Style::default()
             };
             buf.set_style(background, style);
-            let (status, mut dot) = status_for(task);
+            let (status, mut dot, opening) = status_for(task);
             let idle = matches!(
                 task.group,
                 AgentsOverviewGroup::Ready | AgentsOverviewGroup::Finished
@@ -303,6 +327,14 @@ impl AgentsOverviewView {
                 buf,
             );
             let (mut title, status_area, updated) = columns(rect, widths);
+            if let Some(opening) = opening
+                && !status_area.is_empty()
+            {
+                // Leave the status text aligned and preserve the gap after a long title.
+                opening_visible = true;
+                self.render_opening_spinner(opening, title.right(), rect.y, style, buf);
+                title.width -= 2;
+            }
             if task.has_voice && title.width >= 8 {
                 let badge = Rect::new(
                     title.right() - 8,
@@ -324,7 +356,7 @@ impl AgentsOverviewView {
             }
             // On narrow rows the result dot shares the only slot for the working or alert icon.
             if task.unread && !idle && status_area.is_empty() {
-                prefix.push_str(status);
+                prefix.push_str(Self::status(task).0);
                 prefix.push_str(": ");
             }
             if task.tree_root_thread_id != task.thread_id {
@@ -379,5 +411,6 @@ impl AgentsOverviewView {
                 buf,
             );
         }
+        opening_visible
     }
 }

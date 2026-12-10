@@ -204,7 +204,7 @@ impl App {
     }
 
     pub(super) async fn running_side_thread_id(&self) -> Option<ThreadId> {
-        for thread_id in self.side_threads.keys().copied() {
+        for thread_id in self.threads.side_threads.keys().copied() {
             if self.active_turn_id_for_thread(thread_id).await.is_some() {
                 return Some(thread_id);
             }
@@ -227,6 +227,7 @@ impl App {
             return;
         };
         let Some((parent_thread_id, parent_status, storage)) = self
+            .threads
             .side_threads
             .get(&active_thread_id)
             .map(|state| (state.parent_thread_id, state.parent_status, state.storage))
@@ -318,7 +319,7 @@ impl App {
 
     pub(super) fn active_side_parent_thread_id(&self) -> Option<ThreadId> {
         self.current_displayed_thread_id()
-            .and_then(|thread_id| self.side_threads.get(&thread_id))
+            .and_then(|thread_id| self.threads.side_threads.get(&thread_id))
             .map(|state| state.parent_thread_id)
     }
 
@@ -372,7 +373,7 @@ impl App {
             && (thread_id == owner || thread_id == agent)
         {
             Some(agent)
-        } else if self.side_threads.contains_key(&thread_id) {
+        } else if self.threads.side_threads.contains_key(&thread_id) {
             Some(thread_id)
         } else {
             self.side_thread_for_parent(thread_id)
@@ -380,13 +381,17 @@ impl App {
     }
 
     pub(super) fn side_thread_for_parent(&self, parent_thread_id: ThreadId) -> Option<ThreadId> {
-        self.sidebars
+        self.threads
+            .sidebars
             .get(&Some(parent_thread_id))
             .and_then(sidebar::SidebarPane::selected_chat)
             .or_else(|| {
-                self.side_threads.iter().find_map(|(thread_id, state)| {
-                    (state.parent_thread_id == parent_thread_id).then_some(*thread_id)
-                })
+                self.threads
+                    .side_threads
+                    .iter()
+                    .find_map(|(thread_id, state)| {
+                        (state.parent_thread_id == parent_thread_id).then_some(*thread_id)
+                    })
             })
     }
 
@@ -397,6 +402,7 @@ impl App {
     ) {
         let mut changed = false;
         for state in self
+            .threads
             .side_threads
             .values_mut()
             .filter(|state| state.parent_thread_id == parent_thread_id)
@@ -414,6 +420,7 @@ impl App {
     pub(super) fn clear_side_parent_action_status(&mut self, parent_thread_id: ThreadId) {
         let mut changed = false;
         for state in self
+            .threads
             .side_threads
             .values_mut()
             .filter(|state| state.parent_thread_id == parent_thread_id)
@@ -462,7 +469,7 @@ impl App {
             let Some(target) = self.current_displayed_thread_id() else {
                 return false;
             };
-            let Some(side) = self.side_threads.get(&target) else {
+            let Some(side) = self.threads.side_threads.get(&target) else {
                 return false;
             };
             if matches!(key.code, KeyCode::Char(c) if c.eq_ignore_ascii_case(&'c'))
@@ -502,7 +509,7 @@ impl App {
         target_thread_id: ThreadId,
     ) -> Option<ThreadId> {
         let active_thread_id = self.current_displayed_thread_id()?;
-        let state = self.side_threads.get(&active_thread_id)?;
+        let state = self.threads.side_threads.get(&active_thread_id)?;
         (target_thread_id == state.parent_thread_id).then_some(active_thread_id)
     }
 
@@ -512,7 +519,7 @@ impl App {
             && let Some(pane) = self.sidebar()
         {
             let tabs = pane.chat_tabs();
-            if let Some(side) = self.side_threads.get(&active) {
+            if let Some(side) = self.threads.side_threads.get(&active) {
                 return tabs
                     .choice_index(active)
                     .and_then(|index| tabs.choice(index + 1))
@@ -522,7 +529,7 @@ impl App {
         }
         if let Some((owner, agent)) = self.docked_agent() {
             Some(if active == agent { owner } else { agent })
-        } else if let Some(state) = self.side_threads.get(&active) {
+        } else if let Some(state) = self.threads.side_threads.get(&active) {
             Some(state.parent_thread_id)
         } else {
             self.side_thread_for_parent(active)
@@ -586,6 +593,7 @@ impl App {
             return Ok(());
         };
         let parent = self
+            .threads
             .side_threads
             .get(&child)
             .map(|side| side.parent_thread_id)
@@ -623,7 +631,7 @@ impl App {
             self.add_agents_overview_error(message);
             return false;
         }
-        self.abandoned_side_threads.insert(thread_id);
+        self.threads.abandoned_side_threads.insert(thread_id);
         self.discard_thread_local_state(thread_id).await;
         true
     }
@@ -633,17 +641,20 @@ impl App {
         app_server: &mut AppServerSession,
         thread_id: ThreadId,
     ) {
-        self.abandoned_side_threads.insert(thread_id);
-        self.pending_app_server_requests
+        self.threads.abandoned_side_threads.insert(thread_id);
+        self.threads
+            .pending_app_server_requests
             .cancel_thread_verification(&thread_id.to_string());
         let turn_id = self.active_turn_id_for_thread(thread_id).await;
         let attachment = self
+            .threads
             .thread_event_channels
             .get(&thread_id)
             .map(ThreadEventChannel::attachment);
         let mut view = app_server.request_view();
 
         let saved_parent = self
+            .threads
             .side_threads
             .get(&thread_id)
             .filter(|side| side.storage == SideChatStorage::Attached)
@@ -660,7 +671,8 @@ impl App {
             }
         });
         if let Some(parent) = saved_parent {
-            self.sidebars
+            self.threads
+                .sidebars
                 .entry(Some(parent))
                 .or_default()
                 .closing_chats
@@ -673,40 +685,40 @@ impl App {
     }
 
     pub(super) async fn discard_thread_local_state(&mut self, thread_id: ThreadId) {
-        self.pending_app_server_requests
+        self.threads
+            .pending_app_server_requests
             .cancel_thread_verification(&thread_id.to_string());
-        let app_event_tx = self.app_event_tx.clone();
-        self.dynamic_tool_tasks
-            .retain(|request_id, (source, task)| {
-                if source == &thread_id.to_string() {
-                    app_event_tx.send(AppEvent::DynamicToolCallCompleted {
-                        request_id: request_id.clone(),
-                        response: crate::dynamic_tools::failure_response(
-                            "Source task was closed while handling a dynamic tool call",
-                        ),
-                        reply: None,
-                    });
-                    task.abort();
-                    false
-                } else {
-                    true
-                }
-            });
+        let owner = self.backend_registry.owner(thread_id);
+        let tasks: Vec<_> = self
+            .threads
+            .dynamic_tool_tasks
+            .extract_if(|(backend, _), task| {
+                Some(*backend) == owner && task.source == thread_id.to_string()
+            })
+            .map(|(_, task)| task)
+            .collect();
+        for task in tasks {
+            let response = crate::dynamic_tools::failure_response(
+                "Source task was closed while handling a dynamic tool call",
+            );
+            self.queue_tool_reply(task, response);
+        }
         self.abort_thread_event_listener(thread_id);
-        self.thread_event_channels.remove(&thread_id);
-        self.agents_overview
+        self.threads.thread_event_channels.remove(&thread_id);
+        self.threads
+            .overview
             .draft_cloud_environments
             .remove(&thread_id);
-        self.pending_server_profiles.remove(&thread_id);
-        self.agents_overview.activity.remove(&thread_id);
-        self.sidebars.remove(&Some(thread_id));
-        if let Some(side) = self.side_threads.remove(&thread_id)
-            && let Some(pane) = self.sidebars.get_mut(&Some(side.parent_thread_id))
+        self.threads.pending_server_profiles.remove(&thread_id);
+        self.threads.overview.activity.remove(&thread_id);
+        self.threads.sidebars.remove(&Some(thread_id));
+        if let Some(side) = self.threads.side_threads.remove(&thread_id)
+            && let Some(pane) = self.threads.sidebars.get_mut(&Some(side.parent_thread_id))
         {
             pane.remove_chat(thread_id, side.storage);
         }
-        self.side_companions.remove(&thread_id);
-        self.agent_navigation.remove(thread_id);
+        self.threads.side_companions.remove(&thread_id);
+        self.threads.agent_navigation.remove(thread_id);
         if self.active_thread_id == Some(thread_id) {
             self.clear_active_thread().await;
         } else {
@@ -723,6 +735,7 @@ impl App {
     ) -> std::result::Result<(), String> {
         let turn_id = self.active_turn_id_for_thread(thread_id).await;
         let attachment = self
+            .threads
             .thread_event_channels
             .get(&thread_id)
             .map(ThreadEventChannel::attachment);
@@ -847,7 +860,7 @@ impl App {
     ) -> Result<AppRunControl> {
         let workspace = self.side_retention_enabled(tui);
         let scrollback = self.scrollback_side_chats_enabled();
-        if let Some(pane) = self.sidebars.get_mut(&Some(parent_thread_id))
+        if let Some(pane) = self.threads.sidebars.get_mut(&Some(parent_thread_id))
             && pane.creation.is_some()
         {
             // Retry and Back consume the saved attempt. A new /side must not overwrite its prompt.
@@ -866,7 +879,11 @@ impl App {
             self.chat_widget.add_error_message(message.to_string());
             return Ok(AppRunControl::Continue);
         }
-        if self.pending_server_profiles.contains_key(&parent_thread_id) {
+        if self
+            .threads
+            .pending_server_profiles
+            .contains_key(&parent_thread_id)
+        {
             self.restore_side_user_message(user_message.take());
             self.sync_side_thread_ui();
             self.chat_widget
@@ -881,6 +898,7 @@ impl App {
                 || (!workspace
                     && (!save_chat
                         || self
+                            .threads
                             .side_threads
                             .get(id)
                             .is_some_and(|side| side.storage == SideChatStorage::Temporary)))
@@ -907,7 +925,11 @@ impl App {
         );
         let request = uuid::Uuid::new_v4();
         if workspace {
-            let pane = self.sidebars.entry(Some(parent_thread_id)).or_default();
+            let pane = self
+                .threads
+                .sidebars
+                .entry(Some(parent_thread_id))
+                .or_default();
             pane.creation = Some(sidebar::SideCreation {
                 owner: app_server.backend_id(),
                 state: sidebar::CreationState::Waiting {
@@ -981,6 +1003,7 @@ impl App {
             && self.chooser_focus() == Some(sidebar::PaneFocus::Sidebar)
             && self.conversation_focus_available(tui);
         let pending = self
+            .threads
             .sidebars
             .get_mut(&Some(parent))
             .and_then(|pane| pane.creation.as_mut())
@@ -1029,6 +1052,7 @@ impl App {
                         format!("Failed to prepare side conversation {child_thread_id}: {err}");
                     let discarded = self.discard_side_thread(app_server, child_thread_id).await;
                     if let Some(pending) = self
+                        .threads
                         .sidebars
                         .get_mut(&Some(parent_thread_id))
                         .and_then(|pane| pane.creation.as_mut())
@@ -1040,7 +1064,8 @@ impl App {
                         pending.message = user_message;
                     } else {
                         if !discarded {
-                            self.side_threads
+                            self.threads
+                                .side_threads
                                 .insert(child_thread_id, SideThreadState::new(parent_thread_id));
                             self.keep_side_thread_visible_after_cleanup_failure(
                                 tui,
@@ -1059,15 +1084,16 @@ impl App {
                 if fork.inherited_profile
                     && let Some(profile) = &forked.session.active_permission_profile
                 {
-                    self.agents_overview
+                    self.threads
+                        .overview
                         .selected_permission_profiles
                         .insert(child_thread_id, profile.id.clone());
                 }
                 if !enter {
                     let cache_entries = self.local_settings.tui.rendering.layout_cache_entries;
                     let cache_memory_mib = self.local_settings.tui.rendering.layout_cache_mib;
-                    self.side_companions
-                        .entry(child_thread_id)
+                    self.threads
+                        .side_companions                        .entry(child_thread_id)
                         .or_insert_with(|| {
                             let mut companion =
                                 SideCompanion::empty(forked.session.cwd.to_path_buf());
@@ -1087,12 +1113,12 @@ impl App {
                 child.storage = fork.storage;
                 child.parent_status = self
                     .side_thread_for_parent(parent_thread_id)
-                    .and_then(|id| self.side_threads.get(&id))
+                    .and_then(|id| self.threads.side_threads.get(&id))
                     .and_then(|side| side.parent_status);
                 if !enter {
                     child.opening_message = user_message.take();
                 }
-                self.side_threads.insert(child_thread_id, child);
+                self.threads.side_threads.insert(child_thread_id, child);
                 // `thread/started` is delivered after the fork response; seed navigation before
                 // the first selection without blocking on another app-server read.
                 self.upsert_agent_picker_thread(
@@ -1102,7 +1128,8 @@ impl App {
                     /*is_closed*/ false,
                 );
                 self.sync_agent_picker_thread(child_thread_id);
-                self.sidebars
+                self.threads
+                    .sidebars
                     .entry(Some(parent_thread_id))
                     .or_default()
                     .chat_ready(child_thread_id);

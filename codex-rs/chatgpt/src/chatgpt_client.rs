@@ -54,7 +54,7 @@ fn chatgpt_client(factory: HttpClientFactory) -> HttpClient {
     client
 }
 
-/// Make a GET request to the ChatGPT backend API.
+/// Make a GET request to the ChatGPT backend API using the standalone CLI auth flow.
 pub(crate) async fn chatgpt_get_request<T: DeserializeOwned>(
     config: &Config,
     path: String,
@@ -77,8 +77,7 @@ pub(crate) async fn standalone_auth(
     CodexAuth,
     Option<(Arc<RuntimeAuthManager>, RuntimeAuthMode)>,
 )> {
-    // Standalone commands create one owner. Freeze the caller's account policy before loading
-    // credentials; this temporary manager does not own later account changes.
+    // Freeze the caller's account policy before loading standalone credentials.
     config.application_network_policy = config
         .application_network_policy
         .clone()

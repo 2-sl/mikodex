@@ -31,6 +31,12 @@ pub(crate) struct LocalSettings {
 }
 
 impl LocalSettings {
+    pub(crate) fn conversation_width(&self, available_width: u16) -> u16 {
+        self.tui
+            .max_conversation_width
+            .map_or(available_width, |max_width| available_width.min(max_width))
+    }
+
     pub(crate) fn workspace_enabled(&self, config: &Config) -> bool {
         self.transcript_mode.is_owned()
             && config
@@ -59,6 +65,7 @@ impl LocalSettings {
             tui: Tui {
                 default_hosts: Default::default(),
                 default_cloud_environments: Default::default(),
+                max_conversation_width: None,
                 notification_settings: config.tui_notifications.clone(),
                 animations: config.animations,
                 screen_reader_detection_done: None,
