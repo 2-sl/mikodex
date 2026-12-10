@@ -1957,6 +1957,146 @@ mod mikodex_panel_layout_tests {
         );
     }
 
+    #[tokio::test]
+    async fn mikodex_layout_editor_handles_acc_ctrl_enter_session_panel_mouse_input()
+    -> color_eyre::eyre::Result<()> {
+        let session_id = ThreadId::new();
+        let session_panel = PanelId::Session(session_id);
+        // Ctrl+Enter from the Agent Command Center appends the selected thread this way.
+        let layout = append_panel(
+            Some(DEFAULT_LAYOUT_EXPRESSION),
+            NewPanelKind::Session(session_id),
+        )
+        .expect("layout with the ACC-opened session panel");
+        let (mut app, _events, _operations) =
+            crate::app::tests::make_test_app_with_channels().await;
+        app.local_settings.tui.sidebar.layout = Some(layout.clone());
+        app.local_settings.tui.sidebar.agent_command_center = true;
+        app.local_settings.tui.sidebar.command_list = true;
+        app.focus_panel(session_panel);
+        app.overlay = Some(crate::pager_overlay::Overlay::PanelLayoutEditor(
+            PanelLayoutEditor::new(Some(&layout), false),
+        ));
+
+        let mut app_server =
+            Box::pin(crate::start_embedded_app_server_for_picker(&app.config)).await?;
+        let mut tui =
+            crate::tui::test_support::make_test_tui_with_size(ratatui::layout::Size::new(240, 60))?;
+        tui.set_owned_screen(true)?;
+        app.handle_tui_event(&mut tui, &mut app_server, crate::tui::TuiEvent::Draw)
+            .await?;
+
+        let (session_area, main_area) = match app.overlay.as_ref() {
+            Some(crate::pager_overlay::Overlay::PanelLayoutEditor(editor)) => (
+                editor.pane_areas[&session_panel],
+                editor.pane_areas[&PanelId::Main],
+            ),
+            _ => panic!("panel layout editor should remain open"),
+        };
+        assert!(!session_area.is_empty());
+        assert!(!main_area.is_empty());
+
+        // The editor preview is narrower than the live ACC dock. The session preview
+        // overlaps the live command-list hit area, whose global focus handler used to
+        // consume the click before the layout editor could select or drag the session.
+        let live_command_list_area =
+            crate::app::agents_overview_dock::layout(&app, tui.terminal.viewport_area)
+                .expect("ACC dock layout")
+                .area(PanelId::CommandList);
+        let overlap_left = session_area.x.max(live_command_list_area.x);
+        let overlap_top = session_area.y.max(live_command_list_area.y);
+        let overlap_right = session_area.x.saturating_add(session_area.width).min(
+            live_command_list_area
+                .x
+                .saturating_add(live_command_list_area.width),
+        );
+        let overlap_bottom = session_area.y.saturating_add(session_area.height).min(
+            live_command_list_area
+                .y
+                .saturating_add(live_command_list_area.height),
+        );
+        assert!(
+            overlap_right > overlap_left,
+            "test layouts should overlap horizontally"
+        );
+        assert!(
+            overlap_bottom > overlap_top,
+            "test layouts should overlap vertically"
+        );
+        let session_click_area = Rect::new(
+            overlap_left,
+            overlap_top,
+            overlap_right - overlap_left,
+            overlap_bottom - overlap_top,
+        );
+
+        let mouse_at = |kind, area: Rect| {
+            crate::tui::TuiEvent::Mouse(crossterm::event::MouseEvent {
+                kind,
+                column: area.x + area.width / 2,
+                row: area.y + area.height / 2,
+                modifiers: crossterm::event::KeyModifiers::NONE,
+            })
+        };
+        app.handle_tui_event(
+            &mut tui,
+            &mut app_server,
+            mouse_at(MouseEventKind::Down(MouseButton::Left), session_click_area),
+        )
+        .await?;
+        assert!(matches!(
+            app.overlay.as_ref(),
+            Some(crate::pager_overlay::Overlay::PanelLayoutEditor(editor))
+                if editor.selected == session_panel
+        ));
+        app.handle_tui_event(
+            &mut tui,
+            &mut app_server,
+            mouse_at(MouseEventKind::Up(MouseButton::Left), session_click_area),
+        )
+        .await?;
+
+        let before_drag = match app.overlay.as_ref() {
+            Some(crate::pager_overlay::Overlay::PanelLayoutEditor(editor)) => {
+                format_node(&editor.tree)
+            }
+            _ => panic!("panel layout editor should remain open"),
+        };
+        app.handle_tui_event(
+            &mut tui,
+            &mut app_server,
+            mouse_at(MouseEventKind::Down(MouseButton::Left), session_click_area),
+        )
+        .await?;
+        app.handle_tui_event(
+            &mut tui,
+            &mut app_server,
+            mouse_at(MouseEventKind::Drag(MouseButton::Left), main_area),
+        )
+        .await?;
+        app.handle_tui_event(
+            &mut tui,
+            &mut app_server,
+            mouse_at(MouseEventKind::Up(MouseButton::Left), main_area),
+        )
+        .await?;
+        let after_drag = match app.overlay.as_ref() {
+            Some(crate::pager_overlay::Overlay::PanelLayoutEditor(editor)) => {
+                format_node(&editor.tree)
+            }
+            _ => panic!("panel layout editor should remain open"),
+        };
+        assert_ne!(
+            after_drag, before_drag,
+            "drag should rearrange the ACC-opened session panel"
+        );
+        assert!(app.is_panel_focused(session_panel));
+
+        app_server.shutdown().await?;
+        tui.set_owned_screen(false)?;
+        Ok(())
+    }
+
     #[test]
     fn mikodex_layout_editor_selects_drags_and_removes_terminal_panels() {
         let mut editor = PanelLayoutEditor::new(Some("columns(main,terminal-17)"), false);

@@ -909,6 +909,18 @@ impl App {
         if let TuiEvent::Key(key) = &mut event {
             *key = self.resolve_key_layout(tui, *key);
         }
+        if matches!(
+            self.overlay.as_ref(),
+            Some(crate::pager_overlay::Overlay::PanelLayoutEditor(_))
+        ) && matches!(
+            &event,
+            TuiEvent::Key(_) | TuiEvent::Mouse(_) | TuiEvent::Paste(_)
+        ) {
+            let _ = self
+                .handle_backtrack_overlay_event(tui, app_server, event)
+                .await?;
+            return Ok(AppRunControl::Continue);
+        }
         if matches!(event, TuiEvent::Draw) && tui::mouse_capture_disabled() {
             self.sidebar_press = None;
             self.chat_widget.end_composer_drag();
