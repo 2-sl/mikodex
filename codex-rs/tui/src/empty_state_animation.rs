@@ -695,7 +695,6 @@ fn rasterize_sprite(
 ) -> Vec<Option<SpriteCell>> {
     const DOT_BITS: [[u8; 2]; 4] = [[0x01, 0x08], [0x02, 0x10], [0x04, 0x20], [0x40, 0x80]];
     const ALPHA_THRESHOLD: u8 = 112;
-    const COLOR_DETAIL_THRESHOLD: u8 = 24;
     let mut cells = vec![None; usize::from(width) * usize::from(height)];
     for cell_y in 0..height {
         for cell_x in 0..width {
@@ -715,15 +714,7 @@ fn rasterize_sprite(
                 }
             }
 
-            let fully_opaque = samples.iter().all(|sample| sample[3] >= 248);
-            if fully_opaque {
-                if let Some(cell) = two_tone_cell(&samples, COLOR_DETAIL_THRESHOLD, &DOT_BITS) {
-                    cells[usize::from(cell_y) * usize::from(width) + usize::from(cell_x)] =
-                        Some(cell);
-                    continue;
-                }
-            }
-
+            // Alpha-weighted averaging keeps fine dark line art from gaining extra contrast.
             let mut dots = 0;
             let mut red = 0u64;
             let mut green = 0u64;
@@ -755,83 +746,6 @@ fn rasterize_sprite(
         }
     }
     cells
-}
-
-fn two_tone_cell(
-    samples: &[[u8; 4]; 8],
-    detail_threshold: u8,
-    dot_bits: &[[u8; 2]; 4],
-) -> Option<SpriteCell> {
-    let luminance = samples.map(|sample| {
-        (u16::from(sample[0]) * 54 + u16::from(sample[1]) * 183 + u16::from(sample[2]) * 19) / 256
-    });
-    let mut low = *luminance.iter().min()?;
-    let mut high = *luminance.iter().max()?;
-    if high.saturating_sub(low) < u16::from(detail_threshold) {
-        return None;
-    }
-
-    let mut high_group = [false; 8];
-    for _ in 0..4 {
-        let mut low_sum = 0u32;
-        let mut low_count = 0u32;
-        let mut high_sum = 0u32;
-        let mut high_count = 0u32;
-        for (index, value) in luminance.iter().enumerate() {
-            let use_high = high.abs_diff(*value) < low.abs_diff(*value);
-            high_group[index] = use_high;
-            if use_high {
-                high_sum += u32::from(*value);
-                high_count += 1;
-            } else {
-                low_sum += u32::from(*value);
-                low_count += 1;
-            }
-        }
-        if low_count == 0 || high_count == 0 {
-            return None;
-        }
-        low = (low_sum / low_count) as u16;
-        high = (high_sum / high_count) as u16;
-    }
-
-    let high_group_count = high_group.iter().filter(|&&is_high| is_high).count() as u32;
-    let foreground_is_high = high_group_count <= 4;
-    let mut foreground_color = [0u32; 3];
-    let mut foreground_count = 0u32;
-    let mut background_color = [0u32; 3];
-    let mut background_count = 0u32;
-    let mut dots = 0;
-    for (index, sample) in samples.iter().enumerate() {
-        let is_foreground = high_group[index] == foreground_is_high;
-        let target = if is_foreground {
-            dots |= dot_bits[index / 2][index % 2];
-            foreground_count += 1;
-            &mut foreground_color
-        } else {
-            background_count += 1;
-            &mut background_color
-        };
-        target[0] += u32::from(sample[0]);
-        target[1] += u32::from(sample[1]);
-        target[2] += u32::from(sample[2]);
-    }
-    if background_count == 0 || foreground_count == 0 {
-        return None;
-    }
-    Some(SpriteCell {
-        dots,
-        rgb: (
-            (foreground_color[0] / foreground_count) as u8,
-            (foreground_color[1] / foreground_count) as u8,
-            (foreground_color[2] / foreground_count) as u8,
-        ),
-        background_rgb: Some((
-            (background_color[0] / background_count) as u8,
-            (background_color[1] / background_count) as u8,
-            (background_color[2] / background_count) as u8,
-        )),
-    })
 }
 
 #[allow(clippy::too_many_arguments)]
