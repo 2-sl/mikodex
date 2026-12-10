@@ -557,19 +557,23 @@ fn mikodex_custom_background_and_toggle_persist_across_reloads() {
 }
 
 #[test]
-fn mikodex_custom_background_averages_opaque_cells_without_two_tone() {
-    let pixels = image::RgbaImage::from_fn(2, 4, |x, _| {
-        if x == 0 {
-            image::Rgba([0, 0, 0, 255])
+fn mikodex_custom_background_averages_vertical_halves_without_luminance_split() {
+    let pixels = image::RgbaImage::from_fn(2, 4, |x, y| {
+        if y < 2 {
+            if x == 0 {
+                image::Rgba([0, 0, 0, 255])
+            } else {
+                image::Rgba([255, 255, 255, 255])
+            }
         } else {
-            image::Rgba([255, 255, 255, 255])
+            image::Rgba([0, 0, 255, 255])
         }
     });
     let cells = rasterize_sprite(&pixels, 1, 1, 0);
     let cell = cells[0].as_ref().expect("opaque cell should be rendered");
 
-    assert_eq!(cell.rgb, (127, 127, 127));
-    assert_eq!(cell.background_rgb, None);
+    assert_eq!(cell.upper_rgb, Some((127, 127, 127)));
+    assert_eq!(cell.lower_rgb, Some((0, 0, 255)));
 }
 
 #[test]
@@ -598,10 +602,11 @@ fn mikodex_custom_background_keeps_rgb_when_default_background_probe_fails() {
     );
 
     assert!(
-        buffer
-            .content
-            .iter()
-            .any(|cell| { cell.symbol() != " " && matches!(cell.fg, Color::Rgb(_, _, _)) }),
-        "custom background pixels should retain RGB when OSC default colors are unavailable"
+        buffer.content.iter().any(|cell| {
+            cell.symbol() == "\u{2580}"
+                && matches!(cell.fg, Color::Rgb(_, _, _))
+                && matches!(cell.bg, Color::Rgb(_, _, _))
+        }),
+        "custom background half-blocks should retain RGB foreground and background when OSC default colors are unavailable"
     );
 }

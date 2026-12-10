@@ -48,9 +48,8 @@ static BACKGROUND_IMAGE_REVISION: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Clone, Copy)]
 struct SpriteCell {
-    dots: u8,
-    rgb: (u8, u8, u8),
-    background_rgb: Option<(u8, u8, u8)>,
+    upper_rgb: Option<(u8, u8, u8)>,
+    lower_rgb: Option<(u8, u8, u8)>,
 }
 
 struct SpriteFrame {
@@ -480,7 +479,7 @@ impl EmptyStateAnimation {
             bob_seconds,
             /*opacity*/ 0.5,
             /*only_blank_cells*/ true,
-            /*paint_cell_backgrounds*/ false,
+            /*paint_cell_backgrounds*/ true,
         );
     }
 
@@ -676,7 +675,7 @@ fn fit_sprite(
     if source_width == 0 || source_height == 0 || max_width == 0 || max_height == 0 {
         return (1, 1);
     }
-    // A Braille cell holds 2x4 pixels, so its terminal-cell aspect ratio is twice the image ratio.
+    // Each terminal cell samples 2x4 pixels and displays separate colors in its upper and lower halves.
     let columns_per_row = 2.0 * source_width as f32 / source_height as f32;
     let mut height = max_height;
     let mut width = (columns_per_row * f32::from(height)).round().max(1.0) as u16;
@@ -693,54 +692,51 @@ fn rasterize_sprite(
     height: u16,
     vertical_offset: i16,
 ) -> Vec<Option<SpriteCell>> {
-    const DOT_BITS: [[u8; 2]; 4] = [[0x01, 0x08], [0x02, 0x10], [0x04, 0x20], [0x40, 0x80]];
     const ALPHA_THRESHOLD: u8 = 112;
     let mut cells = vec![None; usize::from(width) * usize::from(height)];
     for cell_y in 0..height {
         for cell_x in 0..width {
-            let mut samples = [[0u8; 4]; 8];
+            let mut sums = [[0u64; 4]; 2];
             for dot_y in 0..4 {
+                let pixel_y =
+                    (u32::from(cell_y) * 4 + dot_y) as i32 - i32::from(vertical_offset);
                 for dot_x in 0..2 {
-                    let sample_index = dot_y as usize * 2 + dot_x as usize;
-                    let pixel_y =
-                        (u32::from(cell_y) * 4 + dot_y) as i32 - i32::from(vertical_offset);
-                    samples[sample_index] = if pixel_y >= 0 && pixel_y < pixels.height() as i32 {
+                    let pixel = if pixel_y >= 0 && pixel_y < pixels.height() as i32 {
                         pixels
                             .get_pixel(u32::from(cell_x) * 2 + dot_x, pixel_y as u32)
                             .0
                     } else {
                         [0; 4]
                     };
+                    if pixel[3] < ALPHA_THRESHOLD {
+                        continue;
+                    }
+                    let half = if dot_y < 2 { 0 } else { 1 };
+                    let alpha = u64::from(pixel[3]);
+                    sums[half][0] += u64::from(pixel[0]) * alpha;
+                    sums[half][1] += u64::from(pixel[1]) * alpha;
+                    sums[half][2] += u64::from(pixel[2]) * alpha;
+                    sums[half][3] += alpha;
                 }
             }
 
-            // Alpha-weighted averaging keeps fine dark line art from gaining extra contrast.
-            let mut dots = 0;
-            let mut red = 0u64;
-            let mut green = 0u64;
-            let mut blue = 0u64;
-            let mut weight = 0u64;
-            for (sample_index, sample) in samples.iter().enumerate() {
-                if sample[3] < ALPHA_THRESHOLD {
-                    continue;
-                }
-                dots |= DOT_BITS[sample_index / 2][sample_index % 2];
-                let alpha = u64::from(sample[3]);
-                red += u64::from(sample[0]) * alpha;
-                green += u64::from(sample[1]) * alpha;
-                blue += u64::from(sample[2]) * alpha;
-                weight += alpha;
-            }
-            if weight > 0 {
+            let average_color = |sum: [u64; 4]| {
+                let weight = sum[3];
+                (weight > 0).then(|| {
+                    (
+                        (sum[0] / weight) as u8,
+                        (sum[1] / weight) as u8,
+                        (sum[2] / weight) as u8,
+                    )
+                })
+            };
+            let upper_rgb = average_color(sums[0]);
+            let lower_rgb = average_color(sums[1]);
+            if upper_rgb.is_some() || lower_rgb.is_some() {
                 cells[usize::from(cell_y) * usize::from(width) + usize::from(cell_x)] =
                     Some(SpriteCell {
-                        dots,
-                        rgb: (
-                            (red / weight) as u8,
-                            (green / weight) as u8,
-                            (blue / weight) as u8,
-                        ),
-                        background_rgb: None,
+                        upper_rgb,
+                        lower_rgb,
                     });
             }
         }
@@ -787,10 +783,16 @@ fn paint_sprite(
             if only_blank_cells {
                 target.set_style(target.style().remove_modifier(Modifier::DIM));
             }
-            let color = terminal_color(cell.rgb, background, opacity, color_level);
-            target.set_char(char::from_u32(0x2800 + u32::from(cell.dots)).unwrap_or(' '));
-            target.set_fg(color);
-            if paint_cell_backgrounds && let Some(rgb) = cell.background_rgb {
+            if cell.upper_rgb.is_none() && cell.lower_rgb.is_none() {
+                continue;
+            }
+            let foreground = cell
+                .upper_rgb
+                .map(|rgb| terminal_color(rgb, background, opacity, color_level))
+                .unwrap_or(target.bg);
+            target.set_char('\u{2580}');
+            target.set_fg(foreground);
+            if paint_cell_backgrounds && let Some(rgb) = cell.lower_rgb {
                 target.set_bg(terminal_color(rgb, background, opacity, color_level));
             }
         }

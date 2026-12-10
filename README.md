@@ -60,8 +60,8 @@ state with an installed Codex.
   cells. The logo and custom images use the closest supported terminal colors
   independently of OSC default-color queries, which may be unavailable over SSH.
   Unknown color support safely falls back to the terminal default.
-  Custom-image cells use alpha-weighted average colors so fine dark outlines do
-  not become overly prominent.
+  Custom images average each cell's upper and lower pixel groups separately, reducing
+  vertical smearing without boosting dark outlines through a luminance split.
 - **Rolling release updates.** On Windows x64 package installs,
   `mikodex update` checks the Mikodex rolling release and its SHA-256 digest.
   It detects rebuilt files even when the package version stays the same, verifies
