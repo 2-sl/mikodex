@@ -557,23 +557,17 @@ fn mikodex_custom_background_and_toggle_persist_across_reloads() {
 }
 
 #[test]
-fn mikodex_custom_background_averages_vertical_halves_without_luminance_split() {
-    let pixels = image::RgbaImage::from_fn(2, 4, |x, y| {
-        if y < 2 {
-            if x == 0 {
-                image::Rgba([0, 0, 0, 255])
-            } else {
-                image::Rgba([255, 255, 255, 255])
-            }
-        } else {
-            image::Rgba([0, 0, 255, 255])
-        }
+fn mikodex_custom_background_averages_braille_cells_without_luminance_split() {
+    let pixels = image::RgbaImage::from_fn(2, 4, |x, y| match (x, y) {
+        (0, 0) | (0, 1) => image::Rgba([0, 0, 0, 255]),
+        (1, 0) | (1, 1) => image::Rgba([255, 255, 255, 255]),
+        _ => image::Rgba([0, 0, 255, 255]),
     });
     let cells = rasterize_sprite(&pixels, 1, 1, 0);
     let cell = cells[0].as_ref().expect("opaque cell should be rendered");
 
-    assert_eq!(cell.upper_rgb, Some((127, 127, 127)));
-    assert_eq!(cell.lower_rgb, Some((0, 0, 255)));
+    assert_eq!(cell.dots, 0xff);
+    assert_eq!(cell.rgb, (63, 63, 191));
 }
 
 #[test]
@@ -603,10 +597,8 @@ fn mikodex_custom_background_keeps_rgb_when_default_background_probe_fails() {
 
     assert!(
         buffer.content.iter().any(|cell| {
-            cell.symbol() == "\u{2580}"
-                && matches!(cell.fg, Color::Rgb(_, _, _))
-                && matches!(cell.bg, Color::Rgb(_, _, _))
+            cell.symbol() == "\u{28ff}" && matches!(cell.fg, Color::Rgb(_, _, _))
         }),
-        "custom background half-blocks should retain RGB foreground and background when OSC default colors are unavailable"
+        "custom background Braille glyphs should retain RGB when OSC default colors are unavailable"
     );
 }

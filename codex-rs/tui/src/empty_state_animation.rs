@@ -48,8 +48,8 @@ static BACKGROUND_IMAGE_REVISION: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Clone, Copy)]
 struct SpriteCell {
-    upper_rgb: Option<(u8, u8, u8)>,
-    lower_rgb: Option<(u8, u8, u8)>,
+    dots: u8,
+    rgb: (u8, u8, u8),
 }
 
 struct SpriteFrame {
@@ -468,7 +468,6 @@ impl EmptyStateAnimation {
             bob_seconds,
             opacity.max(0.72),
             /*only_blank_cells*/ false,
-            /*paint_cell_backgrounds*/ true,
         );
     }
 
@@ -479,7 +478,6 @@ impl EmptyStateAnimation {
             bob_seconds,
             /*opacity*/ 0.5,
             /*only_blank_cells*/ true,
-            /*paint_cell_backgrounds*/ true,
         );
     }
 
@@ -539,7 +537,6 @@ impl EmptyStateAnimation {
         bob_seconds: f64,
         opacity: f32,
         only_blank_cells: bool,
-        paint_cell_backgrounds: bool,
     ) {
         // Default-color queries and color-depth detection are independent. SSH terminals can
         // render RGB colors without replying to the OSC 10/11 palette query.
@@ -551,7 +548,6 @@ impl EmptyStateAnimation {
             bob_seconds,
             opacity,
             only_blank_cells,
-            paint_cell_backgrounds,
             color_level,
             background,
         );
@@ -564,7 +560,6 @@ impl EmptyStateAnimation {
         bob_seconds: f64,
         opacity: f32,
         only_blank_cells: bool,
-        paint_cell_backgrounds: bool,
         color_level: terminal_palette::StdoutColorLevel,
         background: (u8, u8, u8),
     ) {
@@ -594,7 +589,6 @@ impl EmptyStateAnimation {
             portrait,
             opacity,
             only_blank_cells,
-            paint_cell_backgrounds,
             color_level,
             background,
         );
@@ -675,7 +669,7 @@ fn fit_sprite(
     if source_width == 0 || source_height == 0 || max_width == 0 || max_height == 0 {
         return (1, 1);
     }
-    // Each terminal cell samples 2x4 pixels and displays separate colors in its upper and lower halves.
+    // Each terminal cell displays 2x4 Braille dots, so its aspect ratio is twice the image ratio.
     let columns_per_row = 2.0 * source_width as f32 / source_height as f32;
     let mut height = max_height;
     let mut width = (columns_per_row * f32::from(height)).round().max(1.0) as u16;
@@ -692,51 +686,53 @@ fn rasterize_sprite(
     height: u16,
     vertical_offset: i16,
 ) -> Vec<Option<SpriteCell>> {
+    const DOT_BITS: [[u8; 2]; 4] = [[0x01, 0x08], [0x02, 0x10], [0x04, 0x20], [0x40, 0x80]];
     const ALPHA_THRESHOLD: u8 = 112;
     let mut cells = vec![None; usize::from(width) * usize::from(height)];
     for cell_y in 0..height {
         for cell_x in 0..width {
-            let mut sums = [[0u64; 4]; 2];
+            let mut samples = [[0u8; 4]; 8];
             for dot_y in 0..4 {
-                let pixel_y =
-                    (u32::from(cell_y) * 4 + dot_y) as i32 - i32::from(vertical_offset);
                 for dot_x in 0..2 {
-                    let pixel = if pixel_y >= 0 && pixel_y < pixels.height() as i32 {
+                    let sample_index = dot_y as usize * 2 + dot_x as usize;
+                    let pixel_y =
+                        (u32::from(cell_y) * 4 + dot_y) as i32 - i32::from(vertical_offset);
+                    samples[sample_index] = if pixel_y >= 0 && pixel_y < pixels.height() as i32 {
                         pixels
                             .get_pixel(u32::from(cell_x) * 2 + dot_x, pixel_y as u32)
                             .0
                     } else {
                         [0; 4]
                     };
-                    if pixel[3] < ALPHA_THRESHOLD {
-                        continue;
-                    }
-                    let half = if dot_y < 2 { 0 } else { 1 };
-                    let alpha = u64::from(pixel[3]);
-                    sums[half][0] += u64::from(pixel[0]) * alpha;
-                    sums[half][1] += u64::from(pixel[1]) * alpha;
-                    sums[half][2] += u64::from(pixel[2]) * alpha;
-                    sums[half][3] += alpha;
                 }
             }
 
-            let average_color = |sum: [u64; 4]| {
-                let weight = sum[3];
-                (weight > 0).then(|| {
-                    (
-                        (sum[0] / weight) as u8,
-                        (sum[1] / weight) as u8,
-                        (sum[2] / weight) as u8,
-                    )
-                })
-            };
-            let upper_rgb = average_color(sums[0]);
-            let lower_rgb = average_color(sums[1]);
-            if upper_rgb.is_some() || lower_rgb.is_some() {
+            // Keep Braille coverage while averaging visible colors to avoid luminance-based contrast splitting.
+            let mut dots = 0;
+            let mut red = 0u64;
+            let mut green = 0u64;
+            let mut blue = 0u64;
+            let mut weight = 0u64;
+            for (sample_index, sample) in samples.iter().enumerate() {
+                if sample[3] < ALPHA_THRESHOLD {
+                    continue;
+                }
+                dots |= DOT_BITS[sample_index / 2][sample_index % 2];
+                let alpha = u64::from(sample[3]);
+                red += u64::from(sample[0]) * alpha;
+                green += u64::from(sample[1]) * alpha;
+                blue += u64::from(sample[2]) * alpha;
+                weight += alpha;
+            }
+            if weight > 0 {
                 cells[usize::from(cell_y) * usize::from(width) + usize::from(cell_x)] =
                     Some(SpriteCell {
-                        upper_rgb,
-                        lower_rgb,
+                        dots,
+                        rgb: (
+                            (red / weight) as u8,
+                            (green / weight) as u8,
+                            (blue / weight) as u8,
+                        ),
                     });
             }
         }
@@ -754,7 +750,6 @@ fn paint_sprite(
     cells: &[Option<SpriteCell>],
     opacity: f32,
     only_blank_cells: bool,
-    paint_cell_backgrounds: bool,
     color_level: terminal_palette::StdoutColorLevel,
     background: (u8, u8, u8),
 ) {
@@ -783,18 +778,9 @@ fn paint_sprite(
             if only_blank_cells {
                 target.set_style(target.style().remove_modifier(Modifier::DIM));
             }
-            if cell.upper_rgb.is_none() && cell.lower_rgb.is_none() {
-                continue;
-            }
-            let foreground = cell
-                .upper_rgb
-                .map(|rgb| terminal_color(rgb, background, opacity, color_level))
-                .unwrap_or(target.bg);
-            target.set_char('\u{2580}');
-            target.set_fg(foreground);
-            if paint_cell_backgrounds && let Some(rgb) = cell.lower_rgb {
-                target.set_bg(terminal_color(rgb, background, opacity, color_level));
-            }
+            let color = terminal_color(cell.rgb, background, opacity, color_level);
+            target.set_char(char::from_u32(0x2800 + u32::from(cell.dots)).unwrap_or(' '));
+            target.set_fg(color);
         }
     }
 }
