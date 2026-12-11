@@ -19,6 +19,14 @@ use std::sync::Arc;
 use std::time::Duration;
 use std::time::Instant;
 
+fn needs_agent_message(
+    last: Option<&(String, String)>,
+    turn: &str,
+    item: &ThreadItemPayload,
+) -> bool {
+    last.is_none_or(|(turn_id, item_id)| turn_id != turn || item_id != item.id())
+}
+
 pub(super) struct SideCompanion {
     pub(super) display: CapturedSideDisplay,
     pub(super) cells: Vec<Arc<dyn HistoryCell>>,
@@ -144,7 +152,7 @@ impl SideCompanion {
                         turn,
                         store.is_realtime_delegated_turn(&turn.id),
                     )
-                    && crate::chatwidget::needs_agent_message(
+                    && needs_agent_message(
                         self.display.last_completed_agent_message.as_ref(),
                         &turn.id,
                         item,

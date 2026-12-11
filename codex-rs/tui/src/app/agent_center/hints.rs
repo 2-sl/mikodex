@@ -181,7 +181,7 @@ impl AgentsOverviewView {
         {
             hints.push((
                 "Tab".into(),
-                format!("sort ({})", state.search_sort.label()),
+                format!("sort ({})", state.effective_search_sort().label()),
             ));
         }
         let cancel = if help {
@@ -219,6 +219,7 @@ impl AgentsOverviewView {
             .filter(|hint| self.editing_allows_hint(&state, *hint))
         {
             let action = match self.selected {
+                index if self.dot_row(index).is_some() => "open Dot",
                 _ if state.rename_target.is_some() => "rename",
                 _ => "open",
             };

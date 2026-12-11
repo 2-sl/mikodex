@@ -52,7 +52,7 @@ impl Renderable for LifecycleHeader {
 }
 
 /// Keep browsing responsive without queuing actions against a locked server.
-async fn run_lifecycle_modal<T>(
+pub(super) async fn run_lifecycle_modal<T>(
     tui: &mut tui::Tui,
     app: &mut App,
     operation: impl Future<Output = T>,
@@ -74,23 +74,32 @@ async fn run_lifecycle_modal<T>(
                 }
                 let dashboard_active = app.is_panel_focused(crate::app::panel_layout::PanelId::AgentCommandCenter)
                     || app
+                        .thread_views
+                        .current()
                         .chat_widget
                         .selected_index_for_active_view(AGENTS_OVERVIEW_VIEW_ID)
                         .is_some();
+                let dock_owns_input = app.workspace_center_owns_input();
                 match event {
                     tui::TuiEvent::Key(key) if dashboard_active => {
                         let key = app.resolve_key_layout(tui, key);
                         if let Some(key) = app.route_key_chord_event(tui, key) {
                             let activation_key = app.routed_key_activation.take();
                             if app.is_panel_focused(crate::app::panel_layout::PanelId::AgentCommandCenter)
-                                && app.chat_widget.no_modal_or_popup_active()
+                                && app.thread_views.current().chat_widget.no_modal_or_popup_active()
                             {
-                                app.handle_agents_overview_sidebar_key_event(
-                                    key,
-                                    activation_key,
-                                );
+                                app.handle_agents_overview_sidebar_key_event(key, activation_key);
+                            } else if dock_owns_input {
+                                if let Some(view) = &mut app.agents_overview.workspace.view {
+                                    super::conversation_workspace::dispatch_docked_key(
+                                        view,
+                                        &mut app.thread_views.current_mut().chat_widget,
+                                        key,
+                                        activation_key,
+                                    );
+                                }
                             } else {
-                                app.chat_widget
+                                app.thread_views.current_mut().chat_widget
                                     .handle_key_event_with_activation_key(key, activation_key);
                             }
                         }
@@ -410,7 +419,12 @@ impl App {
             }
             self.prepare_agents_overview_removal(&removed);
             for removed_id in removed {
-                self.remove_agents_overview_thread(removed_id);
+                self.threads.overview.clear_unused_startup(removed_id);
+                if action == AgentsOverviewAction::Archive {
+                    self.archive_agents_overview_thread(removed_id);
+                } else {
+                    self.remove_agents_overview_thread(removed_id);
+                }
                 self.threads.overview.activity.remove(&removed_id);
                 self.threads.overview.last_messages.remove(&removed_id);
                 self.threads.overview.usage.remove(&removed_id);

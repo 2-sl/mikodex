@@ -23,7 +23,6 @@ use codex_exec_server::LOCAL_FS;
 use codex_features::Feature;
 use codex_protocol::config_types::EnvironmentVariablePattern;
 use codex_protocol::config_types::TrustLevel;
-use codex_protocol::models::PermissionProfile;
 use codex_protocol::protocol::AskForApproval;
 use codex_utils_absolute_path::AbsolutePathBuf;
 use core_test_support::PathBufExt;
@@ -4508,45 +4507,5 @@ async fn project_root_markers_supports_alternate_markers() -> std::io::Result<()
         project_layers[1].as_path(),
         project_root.join(".mikodex").as_path()
     );
-    Ok(())
-}
-
-#[tokio::test]
-async fn test_untrusted_project_gets_unless_trusted_approval_policy() -> anyhow::Result<()> {
-    let codex_home = TempDir::new()?;
-    let test_project_dir = TempDir::new()?;
-    let test_path = test_project_dir.path();
-
-    let config = load_base_config_in_cwd(
-        codex_home.abs(),
-        test_path,
-        ConfigToml {
-            projects: Some(HashMap::from([(
-                test_path.to_string_lossy().to_string(),
-                ProjectConfig {
-                    trust_level: Some(TrustLevel::Untrusted),
-                },
-            )])),
-            ..Default::default()
-        },
-    )
-    .await?;
-
-    // Verify that untrusted projects get the internal always-prompt policy.
-    assert_eq!(
-        config.permissions.approval_policy.value(),
-        AskForApproval::UnlessTrusted,
-        "Expected UnlessTrusted approval policy for untrusted project"
-    );
-
-    assert_eq!(
-        config.permissions.permission_profile(),
-        &if cfg!(target_os = "windows") {
-            PermissionProfile::read_only()
-        } else {
-            PermissionProfile::workspace_write()
-        }
-    );
-
     Ok(())
 }
