@@ -414,7 +414,7 @@ impl App {
         let content = available.unwrap_or_default();
         let conversation_viewport = agents_dock
             .as_ref()
-            .map_or(content, |dock| dock.conversation_area());
+            .map_or(content, |dock| dock.conversation_content_area());
         let command_items = agents_dock
             .as_ref()
             .filter(|dock| {
@@ -876,6 +876,21 @@ impl App {
                 );
                 sidebar_targets.push((SidebarTarget::Restore, area));
             }
+            if let Some(sidebar::SidebarLayout::Chat(panes)) =
+                self.conversation_frame.sidebar.as_ref()
+                && !panes.custom
+                && !panes.tab_strip.is_empty()
+            {
+                let handle = Rect::new(panes.tab_strip.x, panes.tab_strip.y, 1, 1);
+                let style = if self.is_panel_focused(super::panel_layout::PanelId::SideSession) {
+                    ratatui::style::Style::default()
+                        .fg(ratatui::style::Color::Cyan)
+                        .add_modifier(ratatui::style::Modifier::BOLD)
+                } else {
+                    ratatui::style::Style::default().fg(ratatui::style::Color::DarkGray)
+                };
+                frame.buffer.set_string(handle.x, handle.y, "⠿", style);
+            }
             if let Some(point) = pointer {
                 for &(target, area) in &sidebar_targets {
                     if matches!(target, SidebarTarget::Footer(_)) && area.contains(point) {
@@ -934,6 +949,7 @@ impl App {
                     Vec::new()
                 };
                 self.paint_dynamic_panels(&dock, frame, &frames);
+                dock.render_conversation_border(frame.buffer, self);
                 dock.render_divider(frame.buffer, self, &left_junction_rows);
                 if !dock
                     .area(super::panel_layout::PanelId::CommandList)
@@ -1494,7 +1510,7 @@ impl App {
                 ratatui::style::Style::default().fg(ratatui::style::Color::DarkGray)
             };
             let block = ratatui::widgets::Block::bordered()
-                .title(format!(" {title} "))
+                .title(format!(" ⠿ {title} "))
                 .border_style(style);
             let inner = block.inner(placement.area);
             block.render(placement.area, frame.buffer);
@@ -1523,7 +1539,7 @@ impl App {
             ratatui::style::Style::default().fg(ratatui::style::Color::DarkGray)
         };
         let block = ratatui::widgets::Block::bordered()
-            .title(format!(" {title} "))
+            .title(format!(" ⠿ {title} "))
             .border_style(style);
         let inner = block.inner(area);
         block.render(area, frame.buffer);
@@ -1596,7 +1612,7 @@ impl App {
         }
         let style = ratatui::style::Style::default().fg(ratatui::style::Color::DarkGray);
         let block = ratatui::widgets::Block::bordered()
-            .title(format!(" {title} "))
+            .title(format!(" ⠿ {title} "))
             .border_style(style);
         let inner = block.inner(area);
         block.render(area, frame.buffer);

@@ -48,7 +48,7 @@ impl PanelTerminal {
         } else {
             Style::default().fg(Color::DarkGray)
         };
-        let block = Block::bordered().title(title).border_style(style);
+        let block = Block::bordered().title(format!(" ⠿ {title} ")).border_style(style);
         let inner = block.inner(area);
         block.render(area, frame.buffer);
         if inner.is_empty() {

@@ -1223,6 +1223,7 @@ See the Mikodex keymap documentation for supported actions and examples."
             pane_resize: None,
             agents_overview_dock_drag: None,
             custom_panel_layout_drag: None,
+            panel_arrangement_drag: None,
             agents_overview_dock_resize: None,
             passive_link_drag: None,
             sidebar_press: None,

@@ -703,6 +703,7 @@ pub(crate) struct App {
     pane_resize: Option<side_pane::PaneResize>,
     agents_overview_dock_drag: Option<agents_overview_dock::DockDividerDrag>,
     custom_panel_layout_drag: Option<agents_overview_dock::CustomPanelLayoutDrag>,
+    panel_arrangement_drag: Option<agents_overview_dock::PanelArrangementDrag>,
     agents_overview_dock_resize: Option<agents_overview_dock::DockResizeMode>,
     passive_link_drag: Option<(ThreadId, Rect)>,
     sidebar_press: Option<side_focus::SidebarPress>,
@@ -1879,7 +1880,7 @@ impl App {
         );
         let width = dock.as_ref().map_or_else(
             || self.inline_backdrop_width(screen_size.width),
-            |dock| dock.conversation_area().width,
+            |dock| dock.conversation_content_area().width,
         );
         // Full-height inline overlays scroll history off screen without a terminal resize.
         // Rebuild it once when returning to a content-height chat viewport.
@@ -1906,12 +1907,16 @@ impl App {
                 } else {
                     agents_overview_dock::layout(self, frame_area)
                 };
-                let conversation_area = dock
+                let conversation_outer_area = dock
                     .as_ref()
                     .map_or(frame_area, |dock| dock.conversation_area());
+                let conversation_area = dock.as_ref().map_or(conversation_outer_area, |dock| {
+                    dock.conversation_content_area()
+                });
                 rendered_area = conversation_area;
                 chat_widget.render(conversation_area, frame.buffer);
                 if let Some(dock) = dock {
+                    dock.render_conversation_border(frame.buffer, self);
                     let left_junction_rows =
                         if let Some(view) = self.agents_overview.sidebar_view.as_ref() {
                             let rows = view.docked_separator_rows(

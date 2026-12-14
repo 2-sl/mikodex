@@ -1231,6 +1231,122 @@ pub(crate) fn panel_ids(expression: &str) -> Result<Vec<PanelId>, String> {
     parse(expression).map(|tree| panels_in_tree(&tree))
 }
 
+pub(crate) fn arrange_panel(
+    expression: &str,
+    source: PanelId,
+    target: PanelId,
+    placement: DropPlacement,
+) -> Result<Option<String>, String> {
+    let expression = expression.trim();
+    let expression = expression.strip_prefix("v1:").unwrap_or(expression);
+    let mut tree = parse(expression)?;
+    if !place_panel(&mut tree, source, target, placement) {
+        return Ok(None);
+    }
+    normalize(&format_node(&tree)).map(Some)
+}
+
+/// Build a nested layout expression that approximates the currently painted rectangular panels.
+/// This is used when the synthesized default layout first becomes a saved, user-arranged layout.
+pub(crate) fn expression_from_rects(panels: &[(PanelId, Rect)]) -> Result<String, String> {
+    let panels = panels
+        .iter()
+        .copied()
+        .filter(|(_, area)| !area.is_empty())
+        .collect::<Vec<_>>();
+    if panels.is_empty() {
+        return Err("Cannot create a panel layout from an empty screen.".to_string());
+    }
+    if panels.len() > MAX_PANELS {
+        return Err(format!("A layout can contain at most {MAX_PANELS} panels."));
+    }
+    let tree = node_from_rects(&panels, 0).ok_or_else(|| {
+        "The current panel geometry cannot be represented as nested rows and columns.".to_string()
+    })?;
+    normalize(&format_node(&tree))
+}
+
+fn node_from_rects(panels: &[(PanelId, Rect)], depth: usize) -> Option<Node> {
+    if depth > MAX_DEPTH || panels.is_empty() {
+        return None;
+    }
+    if panels.len() == 1 {
+        return Some(Node::Pane(panels[0].0));
+    }
+
+    for axis in [Axis::Columns, Axis::Rows] {
+        let mut boundaries = panels
+            .iter()
+            .flat_map(|(_, area)| match axis {
+                Axis::Columns => vec![area.x, area.right()],
+                Axis::Rows => vec![area.y, area.bottom()],
+            })
+            .collect::<Vec<_>>();
+        boundaries.sort_unstable();
+        boundaries.dedup();
+
+        for boundary in boundaries {
+            let mut before = Vec::new();
+            let mut after = Vec::new();
+            let mut crosses = false;
+            for &(panel, area) in panels {
+                let (start, end) = match axis {
+                    Axis::Columns => (area.x, area.right()),
+                    Axis::Rows => (area.y, area.bottom()),
+                };
+                if end <= boundary {
+                    before.push((panel, area));
+                } else if start >= boundary {
+                    after.push((panel, area));
+                } else {
+                    crosses = true;
+                    break;
+                }
+            }
+            if crosses || before.is_empty() || after.is_empty() {
+                continue;
+            }
+            let Some(before_node) = node_from_rects(&before, depth + 1) else {
+                continue;
+            };
+            let Some(after_node) = node_from_rects(&after, depth + 1) else {
+                continue;
+            };
+            let before_extent = group_extent(&before, axis);
+            let after_extent = group_extent(&after, axis);
+            let maximum = before_extent.max(after_extent).max(1);
+            let weight = |extent: u16| {
+                (u32::from(extent).saturating_mul(1000) / u32::from(maximum)).clamp(1, 1000)
+            };
+            return Some(Node::Split {
+                axis,
+                children: vec![
+                    WeightedNode {
+                        weight: weight(before_extent),
+                        node: before_node,
+                    },
+                    WeightedNode {
+                        weight: weight(after_extent),
+                        node: after_node,
+                    },
+                ],
+            });
+        }
+    }
+    None
+}
+
+fn group_extent(panels: &[(PanelId, Rect)], axis: Axis) -> u16 {
+    let (start, end) = panels.iter().fold((u16::MAX, 0), |(start, end), (_, area)| {
+        let (panel_start, panel_end) = match axis {
+            Axis::Columns => (area.x, area.right()),
+            Axis::Rows => (area.y, area.bottom()),
+        };
+        (start.min(panel_start), end.max(panel_end))
+    });
+    end.saturating_sub(start)
+}
+
 fn panels_in_tree(node: &Node) -> Vec<PanelId> {
     fn visit(node: &Node, panels: &mut Vec<PanelId>) {
         match node {
@@ -1316,7 +1432,7 @@ const SIDE_SESSION_LAYOUT_EXPRESSION: &str =
     "columns(agent-command-center,rows(main,side-session),command-list)";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum DropPlacement {
+pub(crate) enum DropPlacement {
     Left,
     Right,
     Top,
@@ -1811,7 +1927,7 @@ fn contains_point(area: Rect, x: u16, y: u16) -> bool {
     !area.is_empty() && x >= area.x && x < area.right() && y >= area.y && y < area.bottom()
 }
 
-fn drop_placement(area: Rect, x: u16, y: u16) -> DropPlacement {
+pub(crate) fn drop_placement(area: Rect, x: u16, y: u16) -> DropPlacement {
     if area.is_empty() {
         return DropPlacement::Right;
     }
@@ -2123,6 +2239,47 @@ mod mikodex_panel_layout_tests {
         assert!(!restored.area(PanelId::AgentCommandCenter).is_empty());
         assert!(!restored.area(PanelId::SideSession).is_empty());
         assert!(!restored.area(PanelId::CommandList).is_empty());
+    }
+
+    #[test]
+    fn mikodex_live_layout_materializes_current_nested_panel_geometry() {
+        let panels = [
+            (PanelId::AgentCommandCenter, Rect::new(0, 0, 20, 41)),
+            (PanelId::Main, Rect::new(21, 0, 59, 27)),
+            (PanelId::SideSession, Rect::new(21, 28, 59, 13)),
+            (PanelId::CommandList, Rect::new(81, 0, 20, 41)),
+        ];
+        let expression = expression_from_rects(&panels).expect("representable panel geometry");
+        let resolved = resolve(&expression, Rect::new(0, 0, 101, 41), true, true, true)
+            .expect("materialized layout resolves");
+        for (panel, area) in panels {
+            assert_eq!(resolved.area(panel), area, "{panel:?}");
+        }
+    }
+
+    #[test]
+    fn mikodex_live_layout_drop_splits_edges_and_swaps_centers() {
+        let expression = "columns(main,terminal-7)";
+        assert_eq!(
+            arrange_panel(
+                expression,
+                PanelId::Terminal(7),
+                PanelId::Main,
+                DropPlacement::Top,
+            )
+            .expect("edge drop is valid"),
+            Some("v1:rows(terminal-7,main)".to_string())
+        );
+        assert_eq!(
+            arrange_panel(
+                expression,
+                PanelId::Terminal(7),
+                PanelId::Main,
+                DropPlacement::Swap,
+            )
+            .expect("center drop is valid"),
+            Some("v1:columns(terminal-7,main)".to_string())
+        );
     }
 
     #[test]

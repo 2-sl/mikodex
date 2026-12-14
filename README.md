@@ -46,9 +46,14 @@ state with an installed Codex.
   shells in nested horizontal or vertical splits. Use `/layout add empty`,
   `/layout add terminal`, or `/layout add session <thread-id>` to add panels, then
   `/layout edit` to position and resize them. Layouts persist in your user config.
+  On the normal screen, drag the visible `⠿` handle in a panel header to move it:
+  drop near another panel's center to swap, or near an edge to split that region.
+  `/layout edit` remains available for adding/removing panels and keyboard edits.
   Unfocused conversations keep their formatted transcript visible; the focused
   conversation receives composer input. Press `Ctrl+Shift+Tab` in a shell panel to
-  return focus to chat. See [docs/panel-layout.md](docs/panel-layout.md).
+  return focus to chat. Conversation panels keep an outer border, and the focused
+  conversation border uses the same cyan highlight as a focused terminal panel.
+  See [docs/panel-layout.md](docs/panel-layout.md).
 - **Korean keyboard input for slash commands.** Slash commands work when typed
   with a Korean 2-set keyboard layout active. For example, `/벼ㅑㅅ` and `/ㄷ턋`
   are accepted as `/quit` and `/exit`; the same conversion works for other

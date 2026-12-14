@@ -23,6 +23,7 @@ use ratatui::layout::Rect;
 use ratatui::style::Color;
 use ratatui::style::Modifier;
 use ratatui::style::Style;
+use ratatui::widgets::{Block, Widget};
 
 const MIN_LEFT_WIDTH: u16 = 12;
 const MIN_RIGHT_WIDTH: u16 = 24;
@@ -56,6 +57,14 @@ pub(super) struct DockDividerDrag {
 pub(super) struct CustomPanelLayoutDrag {
     separator: Separator,
     press: u16,
+    screen: Rect,
+    base_expression: String,
+    preview_expression: String,
+}
+
+#[derive(Clone)]
+pub(super) struct PanelArrangementDrag {
+    source: PanelId,
     screen: Rect,
     base_expression: String,
     preview_expression: String,
@@ -101,6 +110,27 @@ impl AgentsOverviewDockLayout {
             .map_or_else(Rect::default, |placement| placement.area)
     }
 
+    pub(super) fn conversation_content_area(&self) -> Rect {
+        Block::bordered().inner(self.conversation_area())
+    }
+
+    pub(super) fn render_conversation_border(&self, buf: &mut Buffer, app: &App) {
+        let Some(placement) = self.panels.panels.iter().find(|placement| {
+            placement.panel.id == self.active_conversation && placement.panel.is_conversation()
+        }) else {
+            return;
+        };
+        let style = if app.is_panel_focused(placement.panel.id) {
+            Style::default().fg(Color::Cyan)
+        } else {
+            Style::default().fg(Color::DarkGray)
+        };
+        Block::bordered()
+            .title(format!(" ⠿ {} ", placement.panel.id.label()))
+            .border_style(style)
+            .render(placement.area, buf);
+    }
+
     pub(super) fn active_conversation(&self) -> PanelId {
         self.active_conversation
     }
@@ -109,6 +139,7 @@ impl AgentsOverviewDockLayout {
         &self.panels.separators
     }
     pub(super) fn render_divider(&self, buf: &mut Buffer, app: &App, left_junction_rows: &[u16]) {
+        self.render_panel_drag_handles(buf, app);
         if self.custom {
             let style = if app
                 .is_panel_focused(crate::app::panel_layout::PanelId::AgentCommandCenter)
@@ -160,6 +191,118 @@ impl AgentsOverviewDockLayout {
         };
         panel_separators::draw_vertical(buf, self.command_divider, right_style, &[]);
     }
+
+    fn render_panel_drag_handles(&self, buf: &mut Buffer, app: &App) {
+        for placement in self.panels() {
+            if placement.area.is_empty() || placement.panel.id == PanelId::CommandList {
+                continue;
+            }
+            let handle = panel_drag_handle(placement.panel.id, placement.area);
+            if handle.is_empty() {
+                continue;
+            }
+            let style = if app.is_panel_focused(placement.panel.id) {
+                Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD)
+            } else {
+                Style::default().fg(Color::DarkGray)
+            };
+            buf.set_string(handle.x, handle.y, "⠿", style);
+        }
+    }
+}
+
+fn panel_drag_handle(panel: PanelId, area: Rect) -> Rect {
+    let offset = match panel {
+        PanelId::AgentCommandCenter => 1,
+        PanelId::CommandList => 1,
+        _ => 2,
+    };
+    if area.width <= offset || area.height == 0 {
+        return Rect::default();
+    }
+    Rect::new(area.x.saturating_add(offset), area.y, 1, 1)
+}
+
+fn side_session_areas(
+    app: &App,
+    panes: &super::side_pane::SidePaneLayout,
+) -> [(PanelId, Rect); 2] {
+    let passive_full = panes.passive.union(panes.tab_strip);
+    if super::side_pane::side_session_is_active(app) {
+        [
+            (PanelId::Main, passive_full),
+            (PanelId::SideSession, panes.focused.union(panes.tab_strip)),
+        ]
+    } else {
+        [
+            (PanelId::Main, panes.focused),
+            (PanelId::SideSession, passive_full),
+        ]
+    }
+}
+
+fn current_layout_expression(
+    app: &App,
+    tui: &Tui,
+    dock: &AgentsOverviewDockLayout,
+) -> Result<String, String> {
+    if let Some(expression) = app
+        .local_settings
+        .tui
+        .sidebar
+        .layout
+        .as_deref()
+        .filter(|layout| !layout.trim().is_empty())
+    {
+        return panel_layout::normalize(expression);
+    }
+
+    let mut areas = dock
+        .panels()
+        .iter()
+        .map(|placement| (placement.panel.id, placement.area))
+        .collect::<Vec<_>>();
+    if let Some(panes) = super::side_pane::layout(app, tui, dock.conversation_area()) {
+        areas.retain(|(panel, _)| *panel != PanelId::Main && *panel != PanelId::SideSession);
+        areas.extend(side_session_areas(app, &panes));
+    }
+    panel_layout::expression_from_rects(&areas)
+}
+
+fn arrangement_preview_expression(
+    app: &App,
+    drag: &PanelArrangementDrag,
+    viewport: Rect,
+    x: u16,
+    y: u16,
+) -> String {
+    let Ok(resolved) = panel_layout::resolve(
+        &drag.base_expression,
+        viewport,
+        app.local_settings.tui.sidebar.agent_command_center,
+        app.local_settings.tui.sidebar.command_list,
+        super::side_pane::side_session_available(app),
+    ) else {
+        return drag.base_expression.clone();
+    };
+    let Some(target) = resolved.panels.iter().find(|placement| {
+        placement.panel.id != drag.source
+            && x >= placement.area.x
+            && x < placement.area.right()
+            && y >= placement.area.y
+            && y < placement.area.bottom()
+    }) else {
+        return drag.base_expression.clone();
+    };
+    panel_layout::arrange_panel(
+        &drag.base_expression,
+        drag.source,
+        target.panel.id,
+        panel_layout::drop_placement(target.area, x, y),
+    )
+    .ok()
+    .flatten()
+    .unwrap_or_else(|| drag.base_expression.clone())
 }
 
 pub(super) fn layout(app: &App, viewport: Rect) -> Option<AgentsOverviewDockLayout> {
@@ -174,9 +317,14 @@ pub(super) fn layout(app: &App, viewport: Rect) -> Option<AgentsOverviewDockLayo
         .as_deref()
         .filter(|layout| !layout.trim().is_empty());
     let expression = app
-        .custom_panel_layout_drag
+        .panel_arrangement_drag
         .as_ref()
         .map(|drag| drag.preview_expression.as_str())
+        .or_else(|| {
+            app.custom_panel_layout_drag
+                .as_ref()
+                .map(|drag| drag.preview_expression.as_str())
+        })
         .or(configured_expression);
     if let Some(expression) = expression
         && let Ok(resolved) = panel_layout::resolve(
@@ -486,11 +634,28 @@ impl App {
                 }
                 TuiEvent::Resize(_) | TuiEvent::FocusLost => {
                     self.agents_overview_dock_resize = None;
+                    self.panel_arrangement_drag = None;
+                    self.custom_panel_layout_drag = None;
+                    self.agents_overview_dock_drag = None;
                     tui.frame_requester().schedule_frame();
                     Ok(false)
                 }
                 _ => Ok(true),
             }
+        } else if let TuiEvent::Key(key) = event
+            && key.kind == KeyEventKind::Press
+            && key.code == KeyCode::Esc
+            && self.panel_arrangement_drag.take().is_some()
+        {
+            tui.frame_requester().schedule_frame();
+            Ok(true)
+        } else if matches!(event, TuiEvent::Resize(_) | TuiEvent::FocusLost)
+            && (self.panel_arrangement_drag.take().is_some()
+                || self.custom_panel_layout_drag.take().is_some()
+                || self.agents_overview_dock_drag.take().is_some())
+        {
+            tui.frame_requester().schedule_frame();
+            Ok(false)
         } else if let TuiEvent::Mouse(mouse) = event {
             self.handle_agents_overview_dock_mouse(tui, mouse).await
         } else if matches!(event, TuiEvent::Resize(_) | TuiEvent::FocusLost)
@@ -550,11 +715,16 @@ impl App {
         {
             let dock_drag_cleared = self.agents_overview_dock_drag.take().is_some();
             let custom_drag_cleared = self.custom_panel_layout_drag.take().is_some();
+            let arrangement_drag_cleared = self.panel_arrangement_drag.take().is_some();
             let details_drag_cleared = self.agents_overview.details_divider_drag.take().is_some();
             if details_drag_cleared && let Some(view) = self.agents_overview.sidebar_view.as_ref() {
                 view.set_docked_details_resizing(false);
             }
-            if dock_drag_cleared || custom_drag_cleared || details_drag_cleared {
+            if dock_drag_cleared
+                || custom_drag_cleared
+                || arrangement_drag_cleared
+                || details_drag_cleared
+            {
                 tui.frame_requester().schedule_frame();
             }
             return Ok(false);
@@ -598,6 +768,50 @@ impl App {
                     if let Some(view) = self.agents_overview.sidebar_view.as_ref() {
                         view.set_docked_details_resizing(false);
                     }
+                    tui.frame_requester().schedule_frame();
+                    return Ok(false);
+                }
+            }
+        }
+        if let Some(mut drag) = self.panel_arrangement_drag.clone() {
+            let viewport: Rect = tui.prepare_draw_size()?.into();
+            if viewport != drag.screen {
+                self.panel_arrangement_drag = None;
+                tui.frame_requester().schedule_frame();
+                return Ok(false);
+            }
+            match mouse.kind {
+                MouseEventKind::Drag(MouseButton::Left) | MouseEventKind::Up(MouseButton::Left) => {
+                    drag.preview_expression = arrangement_preview_expression(
+                        self,
+                        &drag,
+                        viewport,
+                        mouse.column,
+                        mouse.row,
+                    );
+                    if mouse.kind == MouseEventKind::Up(MouseButton::Left) {
+                        self.panel_arrangement_drag = None;
+                        if drag.preview_expression != drag.base_expression
+                            && let Err(error) = self
+                                .persist_tui_preference(
+                                    crate::app_event::TuiPreference::PanelLayout(
+                                        drag.preview_expression,
+                                    ),
+                                )
+                                .await
+                        {
+                            self.chat_widget.add_error_message(format!(
+                                "Could not save panel arrangement: {error}"
+                            ));
+                        }
+                    } else {
+                        self.panel_arrangement_drag = Some(drag);
+                    }
+                    tui.frame_requester().schedule_frame();
+                    return Ok(true);
+                }
+                _ => {
+                    self.panel_arrangement_drag = None;
                     tui.frame_requester().schedule_frame();
                     return Ok(false);
                 }
@@ -712,10 +926,40 @@ impl App {
 
         if mouse.kind == MouseEventKind::Down(MouseButton::Left) {
             let viewport = tui.prepare_draw_size()?.into();
+            let point = (mouse.column, mouse.row).into();
+            if layout(self, viewport).is_none()
+                && let Some(panes) = super::side_pane::layout(self, tui, viewport)
+                && !panes.custom
+                && Rect::new(panes.tab_strip.x, panes.tab_strip.y, 1, 1).contains(point)
+            {
+                let areas = side_session_areas(self, &panes);
+                match panel_layout::expression_from_rects(&areas) {
+                    Ok(expression) => {
+                        self.panel_arrangement_drag = Some(PanelArrangementDrag {
+                            source: PanelId::SideSession,
+                            screen: viewport,
+                            base_expression: expression.clone(),
+                            preview_expression: expression,
+                        });
+                        self.agents_overview_dock_drag = None;
+                        self.custom_panel_layout_drag = None;
+                        self.pane_resize = None;
+                        self.divider_drag = None;
+                        self.cancel_pending_key_chord();
+                        tui.frame_requester().schedule_frame();
+                        return Ok(true);
+                    }
+                    Err(error) => {
+                        self.chat_widget.add_error_message(format!(
+                            "Could not start side-session arrangement: {error}"
+                        ));
+                        return Ok(true);
+                    }
+                }
+            }
             let Some(dock) = layout(self, viewport) else {
                 return Ok(false);
             };
-            let point = (mouse.column, mouse.row).into();
             if let Some(view) = self.agents_overview.sidebar_view.as_ref()
                 && let Some((divider, initial_height)) =
                     view.docked_details_divider(dock.area(PanelId::AgentCommandCenter))
@@ -733,6 +977,66 @@ impl App {
                 self.cancel_pending_key_chord();
                 tui.frame_requester().schedule_frame();
                 return Ok(true);
+            }
+            let legacy_side_session_grip = if !dock.custom {
+                super::side_pane::layout(self, tui, dock.conversation_area())
+                    .filter(|panes| !panes.custom)
+                    .map(|panes| Rect::new(panes.tab_strip.x, panes.tab_strip.y, 1, 1))
+            } else {
+                None
+            };
+            if legacy_side_session_grip.is_some_and(|handle| handle.contains(point)) {
+                match current_layout_expression(self, tui, &dock) {
+                    Ok(expression) => {
+                        self.panel_arrangement_drag = Some(PanelArrangementDrag {
+                            source: PanelId::SideSession,
+                            screen: viewport,
+                            base_expression: expression.clone(),
+                            preview_expression: expression,
+                        });
+                        self.agents_overview_dock_drag = None;
+                        self.custom_panel_layout_drag = None;
+                        self.pane_resize = None;
+                        self.divider_drag = None;
+                        self.cancel_pending_key_chord();
+                        tui.frame_requester().schedule_frame();
+                        return Ok(true);
+                    }
+                    Err(error) => {
+                        self.chat_widget.add_error_message(format!(
+                            "Could not start side-session arrangement: {error}"
+                        ));
+                        return Ok(true);
+                    }
+                }
+            }
+            if let Some(source) = dock.panels().iter().find_map(|placement| {
+                let handle = panel_drag_handle(placement.panel.id, placement.area);
+                (!handle.is_empty() && handle.contains(point)).then_some(placement.panel.id)
+            }) {
+                match current_layout_expression(self, tui, &dock) {
+                    Ok(expression) => {
+                        self.panel_arrangement_drag = Some(PanelArrangementDrag {
+                            source,
+                            screen: viewport,
+                            base_expression: expression.clone(),
+                            preview_expression: expression,
+                        });
+                        self.agents_overview_dock_drag = None;
+                        self.custom_panel_layout_drag = None;
+                        self.pane_resize = None;
+                        self.divider_drag = None;
+                        self.cancel_pending_key_chord();
+                        tui.frame_requester().schedule_frame();
+                        return Ok(true);
+                    }
+                    Err(error) => {
+                        self.chat_widget.add_error_message(format!(
+                            "Could not start panel arrangement: {error}"
+                        ));
+                        return Ok(true);
+                    }
+                }
             }
             if dock.custom {
                 let Some(separator) = dock
@@ -831,5 +1135,88 @@ impl App {
                 self.local_settings.tui.command_reference_width_percent = Some(percent)
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::tests::make_test_app_with_channels;
+
+    #[tokio::test]
+    async fn mikodex_live_drag_preview_uses_center_swap_and_keeps_panel_ids() {
+        let (app, _events, _operations) = make_test_app_with_channels().await;
+        let thread_id = codex_protocol::ThreadId::new();
+        let source = PanelId::Main;
+        let target = PanelId::Session(thread_id);
+        let base_expression = format!("columns(main,session-{thread_id})");
+        let drag = PanelArrangementDrag {
+            source,
+            screen: Rect::new(0, 0, 80, 24),
+            base_expression: base_expression.clone(),
+            preview_expression: base_expression.clone(),
+        };
+        let preview = arrangement_preview_expression(
+            &app,
+            &drag,
+            drag.screen,
+            /*target center*/ 60,
+            /*middle row*/ 12,
+        );
+        assert_eq!(
+            preview,
+            format!("v1:columns(session-{thread_id},main)")
+        );
+        assert_eq!(
+            panel_layout::panel_ids(&preview).expect("preview has valid panel IDs"),
+            vec![target, source]
+        );
+    }
+
+    #[tokio::test]
+    async fn mikodex_focused_conversation_keeps_a_cyan_outer_border() {
+        let (mut app, _events, _operations) = make_test_app_with_channels().await;
+        let thread_id = codex_protocol::ThreadId::new();
+        let panel_id = PanelId::Session(thread_id);
+        app.local_settings.tui.sidebar.layout = Some(format!("columns(main,session-{thread_id})"));
+        app.focus_panel(panel_id);
+
+        let viewport = Rect::new(0, 0, 80, 24);
+        let dock = layout(&app, viewport).expect("custom conversation layout should resolve");
+        assert_eq!(dock.active_conversation(), panel_id);
+
+        let outer = dock.conversation_area();
+        let content = dock.conversation_content_area();
+        assert_eq!(content.x, outer.x + 1);
+        assert_eq!(content.y, outer.y + 1);
+        assert_eq!(content.width, outer.width.saturating_sub(2));
+        assert_eq!(content.height, outer.height.saturating_sub(2));
+
+        let mut buffer = Buffer::empty(viewport);
+        dock.render_conversation_border(&mut buffer, &app);
+        assert_eq!(buffer[(outer.x, outer.y)].symbol(), "\u{250c}");
+        assert_eq!(buffer[(outer.x, outer.y)].fg, Color::Cyan);
+    }
+}
+
+
+#[cfg(test)]
+mod mikodex_live_panel_arrangement_tests {
+    use super::*;
+
+    #[test]
+    fn mikodex_panel_drag_handle_targets_only_the_header_grip() {
+        assert_eq!(
+            panel_drag_handle(PanelId::Main, Rect::new(10, 5, 40, 20)),
+            Rect::new(12, 5, 1, 1)
+        );
+        assert_eq!(
+            panel_drag_handle(PanelId::AgentCommandCenter, Rect::new(10, 5, 40, 20)),
+            Rect::new(11, 5, 1, 1)
+        );
+        assert_eq!(
+            panel_drag_handle(PanelId::Main, Rect::new(10, 5, 2, 20)),
+            Rect::default()
+        );
     }
 }

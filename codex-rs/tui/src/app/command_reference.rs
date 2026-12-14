@@ -58,6 +58,7 @@ pub(super) fn render(
         return;
     }
     let title = Line::from(vec![
+        "⠿ ".dim(),
         "Slash commands".cyan().bold(),
         format!("  {}", items.len()).dim(),
     ]);

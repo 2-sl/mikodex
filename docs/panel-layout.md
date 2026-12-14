@@ -68,6 +68,10 @@ Run `/layout edit` to open the full-screen visual editor. Drag a pane toward the
 
 Click **Save** or press `Enter` to save the preview; **Cancel** or `Esc` discards the edits. **Reset to default** or `R` clears the custom layout. `Tab` and `Shift+Tab` select panels, the arrow keys move the selected panel toward the nearest panel in that direction, and `Delete` removes the selected optional panel.
 
+On the normal screen, each panel header has a `⠿` drag handle. Drag from that handle to another panel: dropping near its center swaps the panels, and dropping near an edge splits that panel on the corresponding side. The preview follows the pointer and the layout is saved when the mouse is released. Dragging from the handle keeps terminal typing and transcript selection available everywhere else in the panel.
+
+The first live move converts the synthesized default layout into the saved split tree using the visible panel rectangles and their current proportions. Existing panel IDs and focus stay attached to their content. `/layout edit` remains the full editor for adding or removing built-in and dynamic panels, keyboard moves, and Save/Cancel/Reset.
+
 The layout is a rectangular split tree. It does not support one panel spanning separated regions or floating panels.
 
 ## Panel abstraction design and implementation
