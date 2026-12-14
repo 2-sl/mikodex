@@ -4,14 +4,14 @@
 
 Every conversation placed in the panel tree is a normal, resumable Codex session. The main conversation and sessions opened from Agent Command Center (ACC) use the same interactive behavior. A session panel is not a history preview and has no permanent read-only mode.
 
-Keyboard focus is exclusive: the focused conversation receives typing, paste, shortcuts, and composer actions. Focus controls input routing; it does not control whether a thread is running or receiving updates. Unfocused conversations continue on the app server and their visible transcripts keep up with incoming events. Focusing one makes it the current input target.
+Keyboard focus is exclusive: the focused conversation receives typing, paste, shortcuts, and composer actions. Focus controls input routing; it does not control whether a thread is running or receiving updates. Unfocused conversations continue on the app server and keep their formatted transcript, saved draft, and a dim inactive composer visible while events arrive. They do not show an active input cursor or receive keyboard input. Focusing one makes it the current input target and restores its composer state.
 
 ## User behavior
 
 - ACC `Enter` keeps its existing behavior and switches the main conversation to the selected task.
 - ACC `Ctrl+Enter` opens the selected task in a new session panel, preserving the main panel's current thread. The new session panel gets focus. The shortcut is shown in the ACC help and is handled only when search/rename editing is inactive.
 - If the selected thread already has a panel, the action focuses that panel instead of creating a duplicate.
-- Clicking a conversation panel focuses it. Typing then goes to that session. Other sessions continue running and their transcript/status updates remain visible.
+- Clicking a conversation panel focuses it. Typing then goes to that session. Other sessions continue running; their formatted transcript and saved draft stay visible above a dim inactive composer, without an active cursor.
 - `/layout add session <thread-id>` creates the same interactive session panel. It does not create a separate preview-only content type.
 - Removing a session panel removes that view from the workspace, not the underlying thread.
 - A closed, archived, or unavailable thread may show its actual lifecycle/unavailable state, but a normal loaded session is always resumable and interactive when focused.
@@ -22,7 +22,7 @@ Keyboard focus is exclusive: the focused conversation receives typing, paste, sh
 
 The app-server remains the source of truth for thread execution. Thread notifications are routed by thread ID. A background thread can finish, stream output, or request approval while another panel has focus; those events must update the correct session state without replacing the focused session. Requests requiring a user decision are retained for their owning thread and become actionable when that panel is focused.
 
-The current TUI has one `ChatWidget` input/render controller. The implementation may keep one focused live controller and park the other panels' transcript/composer state, provided each panel can be focused and resumed without losing its draft or transcript position, all threads continue receiving updates, and input is always routed to the focused thread. A parked panel is an implementation state, not a user-visible read-only mode. This keeps input ownership unambiguous while allowing multiple sessions in one layout.
+The current TUI has one `ChatWidget` input/render controller. The implementation may keep one focused live controller and park the other panels' transcript/composer state, provided every inactive panel continues to render its formatted transcript and dim composer with the saved draft, each panel can be focused and resumed without losing its draft or transcript position, all threads continue receiving updates, and input is always routed to the focused thread. An inactive panel has no active cursor and cannot consume keyboard input. Parking is an implementation state, not a user-visible transcript-only mode. This keeps input ownership unambiguous while allowing multiple sessions in one layout.
 
 ## ACC open-in-panel flow
 
@@ -53,5 +53,7 @@ Mikodex TUI regression coverage must verify:
 6. Notifications for a non-focused session update its transcript/status without replacing or stealing the active composer.
 7. `/layout add session <id>` uses the interactive session path and layout persistence restores the same session identity.
 8. Removing the panel leaves the thread alive and does not remove its thread metadata.
+9. A resident unfocused session keeps its formatted transcript and saved draft visible in a dim composer, with no active cursor.
+10. An unavailable session shows a muted composer placeholder without implying that it currently accepts input.
 
 Run Mikodex-specific TUI tests after each implementation change. Do not run the entire upstream test suite as part of this regression gate.

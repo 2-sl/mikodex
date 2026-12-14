@@ -1,4 +1,4 @@
-//! Owned transcript integration preserves composer spacing/input, prompt editing, and gestures.
+﻿//! Owned transcript integration preserves composer spacing/input, prompt editing, and gestures.
 
 use super::*;
 use crate::app::tests::make_test_app_with_channels;
@@ -2797,5 +2797,64 @@ async fn mikodex_inactive_session_panel_keeps_rich_markdown_after_focus_changes(
             .panel_session_views
             .contains_key(&thread_id)
     );
+    Ok(())
+}
+
+#[test]
+fn mikodex_unavailable_inactive_session_shows_muted_composer_placeholder() {
+    let area = Rect::new(0, 0, 48, 8);
+    let mut buffer = Buffer::empty(area);
+
+    App::paint_inactive_session_composer(area, &mut buffer);
+
+    let rendered = buffer_text(&buffer);
+    assert!(rendered.contains("Focus this panel to type"), "{rendered}");
+    let quiet = crate::style::quiet_workspace_style();
+    assert_eq!(buffer[(2, 5)].fg, quiet.fg.unwrap_or_default());
+}
+
+#[tokio::test]
+async fn mikodex_inactive_session_panel_keeps_parked_draft_and_transcript() -> Result<()> {
+    let mut app = crate::app::test_support::make_test_app().await;
+    let mut tui = crate::tui::test_support::make_test_tui()?;
+    tui.set_owned_screen(/*owned*/ true)?;
+    let session_id = codex_protocol::ThreadId::new();
+    let main_id = codex_protocol::ThreadId::new();
+
+    let init = app.chatwidget_init_for_forked_or_resumed_thread(
+        &mut tui,
+        app.config.clone(),
+        /*initial_user_message*/ None,
+    );
+    let mut parked_widget = crate::chatwidget::ChatWidget::new_with_app_event(init);
+    parked_widget.restore_user_message_to_composer("parked draft".into());
+    let key = app.thread_view_key(session_id);
+    app.insert_attached_widget(key, parked_widget);
+    app.view_for_thread_mut(session_id)
+        .expect("parked session view")
+        .transcript_cells = vec![Arc::new(crate::history_cell::AgentMarkdownCell::new(
+        "parked session response".to_string(),
+        &app.config.cwd,
+    ))];
+
+    app.agents_overview.main_panel_thread_id = Some(main_id);
+    app.local_settings.tui.sidebar.layout = Some(format!("columns(main,session-{session_id})"));
+    app.focus_panel(crate::app::panel_layout::PanelId::Main);
+    app.local_settings.tui.animations = false;
+
+    let size = Size::new(100, 24);
+    app.render_owned_transcript(&mut tui, size)?;
+    let buffer = crate::custom_terminal::test_support::last_rendered_buffer(&tui.terminal);
+    let rendered = buffer_text(buffer);
+    assert!(rendered.contains("parked draft"), "{rendered}");
+    assert!(rendered.contains("parked session response"), "{rendered}");
+
+    let dock =
+        crate::app::agents_overview_dock::layout(&app, Rect::new(0, 0, size.width, size.height))
+            .expect("custom panel layout");
+    let session_area = dock.area(crate::app::panel_layout::PanelId::Session(session_id));
+    assert!(!session_area.is_empty());
+
+    tui.set_owned_screen(/*owned*/ false)?;
     Ok(())
 }

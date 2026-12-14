@@ -1115,7 +1115,8 @@ impl App {
         let agents_overview_present = self.agents_overview_present();
         let unfocused = self.workspace_center_owns_input()
             || self.is_panel_focused(crate::app::panel_layout::PanelId::AgentCommandCenter)
-            || self.is_panel_focused(crate::app::panel_layout::PanelId::CommandList)            || matches!(
+            || self.is_panel_focused(crate::app::panel_layout::PanelId::CommandList)
+            || matches!(
                 self.conversation_frame.sidebar,
                 Some(sidebar::SidebarLayout::Panel {
                     focus: PaneFocus::Sidebar,
@@ -1465,7 +1466,9 @@ impl App {
                 if active_conversation == placement.panel.id {
                     continue;
                 }
-                if self.threads.side_companions.contains_key(&thread_id) {
+                if self.threads.side_companions.contains_key(&thread_id)
+                    || self.view_for_thread(thread_id).is_some()
+                {
                     self.paint_session_companion_panel(
                         placement.area,
                         placement.panel.id.label(),
@@ -1481,6 +1484,7 @@ impl App {
                     thread_id,
                     frame,
                     focused,
+                    frames,
                 );
                 continue;
             }
@@ -1529,6 +1533,7 @@ impl App {
         thread_id: codex_protocol::ThreadId,
         frame: &mut Frame<'_>,
         focused: bool,
+        frames: &crate::tui::FrameRequester,
     ) {
         if area.is_empty() {
             return;
@@ -1543,8 +1548,7 @@ impl App {
             .border_style(style);
         let inner = block.inner(area);
         block.render(area, frame.buffer);
-        let placements = self.render_session_transcript(inner, thread_id, frame.buffer);
-        frame.image_placements.extend(placements);
+        self.paint_inactive_session_content(inner, thread_id, frame, frames);
     }
 
     fn render_session_transcript(
@@ -1599,6 +1603,75 @@ impl App {
         }
     }
 
+    fn paint_inactive_session_content(
+        &mut self,
+        area: Rect,
+        thread_id: codex_protocol::ThreadId,
+        frame: &mut Frame<'_>,
+        frames: &crate::tui::FrameRequester,
+    ) {
+        if area.is_empty() {
+            return;
+        }
+
+        let settings = self.local_settings.clone();
+        let keymap = self.keymap.clone();
+        let pane = super::side_pane::SidePaneLayout {
+            focused: Rect::default(),
+            passive_thread: thread_id,
+            passive: area,
+            divider: area.right(),
+            tab_strip: Rect::default(),
+            custom: true,
+        };
+        if let Some(view) = self.view_for_thread_mut(thread_id) {
+            pane.paint_companion(
+                view, frame, &settings, &keymap, frames, /*watch_only*/ false,
+            );
+            return;
+        }
+
+        let composer_height = area.height.saturating_sub(1).min(3);
+        let transcript_height = area
+            .height
+            .saturating_sub(composer_height)
+            .saturating_sub(2);
+        let transcript_area = Rect {
+            height: transcript_height,
+            ..area
+        };
+        let placements = self.render_session_transcript(transcript_area, thread_id, frame.buffer);
+        frame.image_placements.extend(placements);
+        Self::paint_inactive_session_composer(area, frame.buffer);
+    }
+
+    fn paint_inactive_session_composer(area: Rect, buffer: &mut ratatui::buffer::Buffer) {
+        let composer_height = area.height.saturating_sub(1).min(3);
+        if composer_height == 0 {
+            return;
+        }
+        let composer = Rect {
+            y: area.bottom().saturating_sub(composer_height),
+            height: composer_height,
+            ..area
+        };
+        let quiet = crate::style::quiet_workspace_style();
+        buffer.set_style(composer, quiet);
+        let inset = u16::from(composer_height > 1);
+        let text_area = Rect::new(
+            composer.x.saturating_add(2),
+            composer.y + inset,
+            composer.width.saturating_sub(2),
+            composer_height - inset,
+        );
+        if text_area.is_empty() {
+            return;
+        }
+        buffer[(composer.x, text_area.y)].set_symbol(">");
+        ratatui::widgets::Paragraph::new("Focus this panel to type")
+            .style(quiet)
+            .render(text_area, buffer);
+    }
     fn paint_session_companion_panel(
         &mut self,
         area: Rect,
@@ -1633,8 +1706,7 @@ impl App {
                 /*watch_only*/ false,
             );
         } else {
-            let placements = self.render_session_transcript(inner, thread_id, frame.buffer);
-            frame.image_placements.extend(placements);
+            self.paint_inactive_session_content(inner, thread_id, frame, frames);
         }
     }
 
@@ -1741,7 +1813,9 @@ impl App {
                         return Ok(true);
                     }
                     if let super::panel_layout::PanelContent::Session(thread_id) = panel.content {
-                        if self.threads.side_companions.contains_key(&thread_id) {
+                        if self.threads.side_companions.contains_key(&thread_id)
+                            || self.view_for_thread(thread_id).is_some()
+                        {
                             self.handle_passive_transcript_event(tui, thread_id, event);
                         } else {
                             self.scroll_session_transcript(thread_id, mouse.kind);
@@ -1751,7 +1825,8 @@ impl App {
                     }
                     if let super::panel_layout::PanelId::Main = panel.id
                         && let Some(thread_id) = self.agents_overview.main_panel_thread_id
-                        && self.threads.side_companions.contains_key(&thread_id)
+                        && (self.threads.side_companions.contains_key(&thread_id)
+                            || self.view_for_thread(thread_id).is_some())
                     {
                         self.handle_passive_transcript_event(tui, thread_id, event);
                         tui.frame_requester().schedule_frame();

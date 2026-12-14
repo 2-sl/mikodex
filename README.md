@@ -50,10 +50,11 @@ state with an installed Codex.
   to move it: drop near another panel's center to swap, or near an edge to split that region.
   The Agent Command Center leaves one blank cell between its grip and title.
   `/layout edit` remains available for adding/removing panels and keyboard edits.
-  Unfocused conversations keep their formatted transcript visible; the focused
-  conversation receives composer input. Press `Ctrl+Shift+Tab` in a shell panel to
-  return focus to chat. Conversation panels keep an outer border, and the focused
-  conversation border uses the same cyan highlight as a focused terminal panel.
+  Unfocused conversations keep their formatted transcript and saved draft visible
+  above a dim inactive composer; only the focused conversation receives input.
+  Press `Ctrl+Shift+Tab` in a shell panel to return focus to chat. Conversation
+  panels keep an outer border, and the focused border uses the same cyan highlight
+  as a focused terminal panel.
   See [docs/panel-layout.md](docs/panel-layout.md).
 - **Korean keyboard input for slash commands.** Slash commands work when typed
   with a Korean 2-set keyboard layout active. For example, `/벼ㅑㅅ` and `/ㄷ턋`
@@ -191,7 +192,8 @@ already open in a panel, Ctrl+Enter focuses that panel instead.
 You can also run `/layout add session <thread-id>` to open a specific session
 in a panel. Click a conversation panel to focus it; typing and composer actions
 go to the focused session. When focus moves away, the session's formatted transcript
-remains visible in its panel. The panel layout saves the session identity for later
+and saved draft remain visible above a dim inactive composer, without an active
+cursor. The panel layout saves the session identity for later
 restoration.
 
 ## Resizing the sidebars
