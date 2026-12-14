@@ -54,6 +54,12 @@ Use a top command list and place the Agent Command Center above the side session
 
 The solver honors panel minimum sizes when the terminal has room and keeps the configured tree when it does not, so the layout can expand again after a resize.
 
+## Panel-add split placement
+
+`/layout add <kind>` splits only the focused session panel rectangle. The existing session stays in the left child, and the requested new panel occupies the right child. Other layout branches and panel IDs remain unchanged.
+
+ACC `Ctrl+Enter` splits only the Main conversation panel rectangle. The Main session stays on the left, and the selected task opens as a session panel on the right. If that task already has a session panel, focus the existing panel instead of adding a duplicate.
+
 ## Rendering, focus, and interaction
 
 One resolved tree supplies panel rectangles to the renderers, mouse hit testing, and keyboard focus. Separators use Unicode box drawing and join where horizontal and vertical splits cross. Panels keep their own state while the focused panel receives input.

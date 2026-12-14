@@ -28,7 +28,7 @@ The current TUI has one `ChatWidget` input/render controller. The implementation
 
 1. Resolve the selected ACC row to its thread ID and backend.
 2. If a panel already represents that thread, focus it.
-3. Otherwise, append `session-<thread-id>` to the saved panel tree using the normal layout validation and size limits.
+3. Otherwise, replace the `main` leaf with a local left/right split: keep `main` on the left and add `session-<thread-id>` on the right, using normal layout validation and size limits. Do not split the workspace root when the main panel is nested.
 4. Preserve the thread currently associated with `main`; select/attach the target thread without changing that main association.
 5. Focus the new session panel and route its composer, key events, mouse selection, scrolling, and thread actions to the target.
 6. Keep updates from both the focused and parked threads flowing into their respective panel state. On focus return, restore that session's draft and viewport.
@@ -46,7 +46,7 @@ The default layout, built-in panel toggles, layout editor, drag-resizing, termin
 Mikodex TUI regression coverage must verify:
 
 1. ACC `Ctrl+Enter` emits the open-in-panel action for the selected thread; search and rename inputs are not consumed by it.
-2. Opening a target adds one session leaf, focuses it, and leaves the main thread association unchanged.
+2. Opening a target replaces the main leaf with a local left/right split, keeps main on the left, adds and focuses the selected session on the right, and leaves the main thread association unchanged.
 3. Opening an already visible thread focuses its existing leaf without duplicating it.
 4. Typing/submitting while a session leaf is focused targets that thread, then focus can return to the main thread.
 5. Draft input and scroll positions survive focus switches.
