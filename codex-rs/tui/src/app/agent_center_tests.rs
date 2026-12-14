@@ -2412,6 +2412,24 @@ async fn mikodex_docked_agent_center_renders_latest_activity_details_once() {
     );
 }
 #[tokio::test]
+async fn mikodex_agent_center_header_has_a_gap_after_the_drag_grip() {
+    let app = make_test_app().await;
+    let view = app.agents_overview_view(Vec::new(), None);
+    let area = Rect::new(/*x*/ 0, /*y*/ 0, /*width*/ 100, /*height*/ 40);
+    let mut buffer = ratatui::buffer::Buffer::empty(area);
+    view.render_docked(area, &mut buffer);
+    buffer.set_string(1, 0, "\u{283f}", ratatui::style::Style::default());
+    let header = buffer.content[..usize::from(area.width)]
+        .iter()
+        .map(ratatui::buffer::Cell::symbol)
+        .collect::<String>();
+    assert!(
+        header.starts_with(" \u{283f} Agent command center"),
+        "{header:?}"
+    );
+}
+
+#[tokio::test]
 async fn mikodex_narrow_agent_rows_hide_status_without_losing_task_title() {
     let app = make_test_app().await;
     app.agents_overview.view_state.lock().unwrap().grouping = AgentsOverviewGrouping::Model;

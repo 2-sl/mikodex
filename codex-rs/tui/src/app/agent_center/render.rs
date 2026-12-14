@@ -330,7 +330,14 @@ impl Renderable for AgentsOverviewView {
         let key = hint
             .map(|hint| format!("  {}", hint.display_label()))
             .unwrap_or_default();
-        let width = usize::from(inset(layout.header).width);
+        let inset_header = inset(layout.header);
+        let header_title_area = Rect::new(
+            inset_header.x.saturating_add(1),
+            inset_header.y,
+            inset_header.width.saturating_sub(1),
+            inset_header.height,
+        );
+        let width = usize::from(header_title_area.width);
         // Reserve the longest group and the configured hint even when parked. Cycling
         // groups or moving focus should keep the title in place.
         let label = |key_width| {
@@ -365,7 +372,7 @@ impl Renderable for AgentsOverviewView {
                 },
                 group_label.dim(),
             ],
-            inset(layout.header),
+            header_title_area,
             buf,
         );
         let labels = TASK_FILTERS

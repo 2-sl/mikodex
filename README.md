@@ -46,8 +46,9 @@ state with an installed Codex.
   shells in nested horizontal or vertical splits. Use `/layout add empty`,
   `/layout add terminal`, or `/layout add session <thread-id>` to add panels, then
   `/layout edit` to position and resize them. Layouts persist in your user config.
-  On the normal screen, drag the visible `⠿` handle in a panel header to move it:
-  drop near another panel's center to swap, or near an edge to split that region.
+  On the normal screen, drag anywhere across a panel's title row (including its `⠿` handle)
+  to move it: drop near another panel's center to swap, or near an edge to split that region.
+  The Agent Command Center leaves one blank cell between its grip and title.
   `/layout edit` remains available for adding/removing panels and keyboard edits.
   Unfocused conversations keep their formatted transcript visible; the focused
   conversation receives composer input. Press `Ctrl+Shift+Tab` in a shell panel to
@@ -109,7 +110,7 @@ Mikodex-specific: child tasks appear below their parent in Agent Command Center,
 
 ![Changing the default three-column layout to stack Agent Command Center above the main conversation, then adjusting it in the visual editor](docs/assets/showcase/flexible-panel-layout.gif)
 
-In a session, drag panel dividers to resize areas. `/layout edit` supports more varied arrangements with nested horizontal or vertical splits, plus panel placement and resizing. Add an empty panel, an additional session, or an interactive shell with `/layout add empty|session <thread-id>|terminal` before arranging it. Unfocused session panels retain their formatted transcript while another panel has focus.
+In a session, drag panel dividers to resize areas and drag a panel from anywhere on its title row to move it. `/layout edit` supports more varied arrangements with nested horizontal or vertical splits, plus panel placement and resizing. Add an empty panel, an additional session, or an interactive shell with `/layout add empty|session <thread-id>|terminal` before arranging it. Unfocused session panels retain their formatted transcript while another panel has focus.
 
 ### 4. Display preferences
 

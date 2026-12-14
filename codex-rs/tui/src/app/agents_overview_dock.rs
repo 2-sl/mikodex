@@ -222,6 +222,17 @@ fn panel_drag_handle(panel: PanelId, area: Rect) -> Rect {
     }
     Rect::new(area.x.saturating_add(offset), area.y, 1, 1)
 }
+fn panel_drag_region(panel: PanelId, area: Rect) -> Rect {
+    let handle = panel_drag_handle(panel, area);
+    if handle.is_empty() {
+        return Rect::default();
+    }
+    let width = area.right().saturating_sub(1).saturating_sub(handle.x);
+    if width == 0 {
+        return Rect::default();
+    }
+    Rect::new(handle.x, handle.y, width, 1)
+}
 
 fn side_session_areas(
     app: &App,
@@ -1011,8 +1022,8 @@ impl App {
                 }
             }
             if let Some(source) = dock.panels().iter().find_map(|placement| {
-                let handle = panel_drag_handle(placement.panel.id, placement.area);
-                (!handle.is_empty() && handle.contains(point)).then_some(placement.panel.id)
+                let drag_region = panel_drag_region(placement.panel.id, placement.area);
+                (!drag_region.is_empty() && drag_region.contains(point)).then_some(placement.panel.id)
             }) {
                 match current_layout_expression(self, tui, &dock) {
                     Ok(expression) => {
@@ -1217,6 +1228,22 @@ mod mikodex_live_panel_arrangement_tests {
         assert_eq!(
             panel_drag_handle(PanelId::Main, Rect::new(10, 5, 2, 20)),
             Rect::default()
+        );
+    }
+    #[test]
+    fn mikodex_panel_drag_region_covers_the_full_header_row() {
+        let area = Rect::new(10, 5, 40, 20);
+        let main = panel_drag_region(PanelId::Main, area);
+        assert_eq!(main, Rect::new(12, 5, 37, 1));
+        assert!(main.contains((35, 5).into()));
+        assert!(!main.contains((35, 6).into()));
+        assert_eq!(
+            panel_drag_region(PanelId::AgentCommandCenter, area),
+            Rect::new(11, 5, 38, 1)
+        );
+        assert_eq!(
+            panel_drag_region(PanelId::CommandList, area),
+            Rect::new(11, 5, 38, 1)
         );
     }
 }
