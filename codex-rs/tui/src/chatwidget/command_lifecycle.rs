@@ -24,6 +24,15 @@ impl ChatWidget {
         item: ThreadItemPayload,
         render_source: ThreadItemRenderSource,
     ) {
+        self.on_command_execution_started_at(item, render_source, None);
+    }
+
+    pub(super) fn on_command_execution_started_at(
+        &mut self,
+        item: ThreadItemPayload,
+        render_source: ThreadItemRenderSource,
+        timestamp_ms: Option<i64>,
+    ) {
         let ThreadItemPayload::CommandExecution {
             id,
             command,
@@ -47,11 +56,9 @@ impl ChatWidget {
             }
             self.bottom_pane.ensure_status_indicator();
         }
-        self.defer_or_handle(
-            item,
-            InterruptManager::push_item_started,
-            Self::handle_command_execution_started_now,
-        );
+        self.defer_or_handle_item_started_at(item, timestamp_ms, |this, item, timestamp_ms| {
+            this.handle_command_execution_started_now_at(item, timestamp_ms);
+        });
     }
 
     pub(super) fn on_exec_command_output_delta(&mut self, call_id: &str, delta: &str) {
@@ -135,6 +142,14 @@ impl ChatWidget {
     }
 
     pub(super) fn on_command_execution_completed(&mut self, item: ThreadItemPayload) {
+        self.on_command_execution_completed_at(item, None);
+    }
+
+    pub(super) fn on_command_execution_completed_at(
+        &mut self,
+        item: ThreadItemPayload,
+        timestamp_ms: Option<i64>,
+    ) {
         let ThreadItemPayload::CommandExecution {
             id,
             process_id,
@@ -164,12 +179,14 @@ impl ChatWidget {
         // Update the existing row in place. A start still queued behind the answer
         // has no running entry yet and needs its completion in the same FIFO.
         if !self.app_event_tx.view_focused() && self.running_commands.contains_key(id) {
-            self.handle_command_execution_completed_now(item);
+            self.handle_command_execution_completed_now_at(item, timestamp_ms);
         } else {
-            self.defer_or_handle(
+            self.defer_or_handle_item_completed_at(
                 item,
-                InterruptManager::push_item_completed,
-                Self::handle_command_execution_completed_now,
+                timestamp_ms,
+                |this, item, timestamp_ms| {
+                    this.handle_command_execution_completed_now_at(item, timestamp_ms);
+                },
             );
         }
     }
@@ -299,6 +316,14 @@ impl ChatWidget {
     }
 
     pub(crate) fn handle_command_execution_started_now(&mut self, item: ThreadItemPayload) {
+        self.handle_command_execution_started_now_at(item, None);
+    }
+
+    pub(crate) fn handle_command_execution_started_now_at(
+        &mut self,
+        item: ThreadItemPayload,
+        timestamp_ms: Option<i64>,
+    ) {
         let ThreadItemPayload::CommandExecution {
             id,
             command,
@@ -319,6 +344,7 @@ impl ChatWidget {
         // Ensure the status indicator is visible while the command runs.
         self.bottom_pane.ensure_status_indicator();
         let parsed_cmd = self.annotate_skill_reads_in_parsed_cmd(parsed_cmd);
+        let timestamp = crate::clock_format::local_timestamp_from_unix_ms(timestamp_ms);
         self.running_commands.insert(
             id.clone(),
             RunningCommand {
@@ -357,18 +383,22 @@ impl ChatWidget {
                 /*interaction_input*/ None,
             )
         {
+            cell.set_call_timestamp(&id, timestamp.clone());
             self.bump_active_cell_revision();
         } else {
             self.flush_active_cell();
 
-            self.transcript.active_cell = Some(Box::new(new_active_exec_command(
-                id,
+            self.transcript.active_cell = Some(Box::new(
+                new_active_exec_command(
+                    id.clone(),
                 command,
                 parsed_cmd,
                 source,
                 /*interaction_input*/ None,
                 self.local_settings.tui.animations && self.local_settings.tui.effects.progress,
-            )));
+                )
+                .with_call_timestamp(&id, timestamp),
+            ));
             self.bump_active_cell_revision();
         }
 
@@ -384,6 +414,14 @@ impl ChatWidget {
     /// cell. If this method treated every unknown end as "complete the active cell", the UI could
     /// merge unrelated commands and hide still-running exploring work.
     pub(crate) fn handle_command_execution_completed_now(&mut self, item: ThreadItemPayload) {
+        self.handle_command_execution_completed_now_at(item, None);
+    }
+
+    pub(crate) fn handle_command_execution_completed_now_at(
+        &mut self,
+        item: ThreadItemPayload,
+        timestamp_ms: Option<i64>,
+    ) {
         enum ExecEndTarget {
             // Normal case: the active exec cell already tracks this call id.
             ActiveTracked,
@@ -409,6 +447,7 @@ impl ChatWidget {
         else {
             return;
         };
+        let timestamp = crate::clock_format::local_timestamp_from_unix_ms(timestamp_ms);
         let event_command = split_command_string(&command);
         let event_parsed = command_actions
             .into_iter()
@@ -477,6 +516,7 @@ impl ChatWidget {
                     .as_mut()
                     .and_then(|c| c.as_any_mut().downcast_mut::<ExecCell>())
                 {
+                    cell.set_call_timestamp(&id, timestamp.clone());
                     let completed = cell.complete_call(&id, output, duration);
                     debug_assert!(completed, "active exec cell should contain {id}");
                     if cell.should_flush() {
@@ -495,7 +535,8 @@ impl ChatWidget {
                     source,
                     /*interaction_input*/ None,
                     self.local_settings.tui.animations && self.local_settings.tui.effects.progress,
-                );
+                )
+                .with_call_timestamp(&id, timestamp);
                 let completed = cell.complete_call(&id, output, duration);
                 debug_assert!(completed, "new exec cell should contain {id}");
                 if was_running {

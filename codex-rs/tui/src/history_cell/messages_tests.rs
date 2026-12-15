@@ -452,3 +452,13 @@ fn spoken_windows_relative_paths_keep_original_text_and_link_the_workspace_file(
     }));
     insta::assert_snapshot!(line.line.to_string(), @"• Updated src\\lib.rs:42");
 }
+
+
+#[test]
+fn mikodex_assistant_timestamp_fallback_preserves_existing_value() {
+    let cell = AgentMarkdownCell::new("answer".into(), std::path::Path::new("."))
+        .with_timestamp_text_if_missing(Some("5:01 PM".into()))
+        .with_current_timestamp_if_missing();
+
+    assert_eq!(cell.timestamp_text(), Some("5:01 PM"));
+}

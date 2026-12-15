@@ -645,9 +645,8 @@ pub(crate) enum TuiPreference {
 
     CommandListSidebar(bool),
 
-    PanelLayout(String),}
-
-
+    PanelLayout(String),
+}
 
 /// Source-backed replacement for the outgoing widget's width-bound streaming rows.
 
@@ -3170,6 +3169,9 @@ pub(crate) enum AppEvent {
 
         completed_item_id: Option<String>,
 
+        /// Server-recorded lifecycle time used to keep the displayed timestamp stable.
+        timestamp_ms: Option<i64>,
+
         source: String,
 
         copy_source: Option<String>,
@@ -3195,10 +3197,7 @@ pub(crate) enum AppEvent {
         item: (String, String),
 
         cell: crate::history_cell::AgentMarkdownCell,
-
     },
-
-
 
     /// Replace the contiguous run of streaming `ProposedPlanStreamCell`s at the
 

@@ -723,9 +723,26 @@ impl ChatWidget {
 
     pub(super) fn handle_thread_item(
         &mut self,
+
         item: ThreadItemPayload,
+
         turn_id: String,
+
         render_source: ThreadItemRenderSource,
+    ) {
+        self.handle_thread_item_at(item, turn_id, render_source, None);
+    }
+
+    pub(super) fn handle_thread_item_at(
+        &mut self,
+
+        item: ThreadItemPayload,
+
+        turn_id: String,
+
+        render_source: ThreadItemRenderSource,
+
+        timestamp_ms: Option<i64>,
     ) {
         let from_replay = render_source.is_replay();
         let replay_kind = render_source.replay_kind();
@@ -796,7 +813,7 @@ impl ChatWidget {
                 ) {
                     return;
                 }
-                self.on_agent_message_item_completed(
+                self.on_agent_message_item_completed_at(
                     AgentMessageItem {
                         moderation: None,
                         id,
@@ -824,6 +841,7 @@ impl ChatWidget {
                     },
                     &turn_id,
                     from_replay,
+                    timestamp_ms,
                 );
             }
             ThreadItemPayload::Plan { text, .. } => self.on_plan_item_completed(text),
@@ -848,34 +866,39 @@ impl ChatWidget {
                     codex_app_server_protocol::CommandExecutionStatus::Completed
                     | codex_app_server_protocol::CommandExecutionStatus::Failed,
                 ..
-            } if from_replay => self.handle_command_execution_completed_now(item),
+            } if from_replay => self.handle_command_execution_completed_now_at(item, timestamp_ms),
             item @ ThreadItemPayload::CommandExecution { .. } => {
-                self.on_command_execution_completed(item)
+                self.on_command_execution_completed_at(item, timestamp_ms)
             }
             ThreadItemPayload::FileChange {
                 status: codex_app_server_protocol::PatchApplyStatus::InProgress,
                 ..
             } => {}
-            item @ ThreadItemPayload::FileChange { .. } => self.on_file_change_completed(item),
+            item @ ThreadItemPayload::FileChange { .. } => {
+                self.on_file_change_completed_at(item, timestamp_ms)
+            }
             item @ ThreadItemPayload::McpToolCall {
                 status: codex_app_server_protocol::McpToolCallStatus::InProgress,
                 ..
-            } => self.on_mcp_tool_call_started(item),
-            item @ ThreadItemPayload::McpToolCall { .. } => self.on_mcp_tool_call_completed(item),
+            } => self.on_mcp_tool_call_started_at(item, timestamp_ms),
+            item @ ThreadItemPayload::McpToolCall { .. } => {
+                self.on_mcp_tool_call_completed_at(item, timestamp_ms)
+            }
             ThreadItemPayload::WebSearch(item) => {
-                self.on_web_search_begin(item.id.clone());
-                self.on_web_search_end(
+                self.on_web_search_begin_at(item.id.clone(), timestamp_ms);
+                self.on_web_search_end_at(
                     item.id,
                     item.query,
                     item.action
                         .unwrap_or(codex_app_server_protocol::WebSearchAction::Other),
+                    timestamp_ms,
                 );
             }
             ThreadItemPayload::ImageView { id, path } => {
-                self.on_view_image_tool_call(id, path);
+                self.on_view_image_tool_call_at(id, path, timestamp_ms);
             }
             ThreadItemPayload::ImageGeneration(item) => {
-                self.on_image_generation_end(&turn_id, item);
+                self.on_image_generation_end_at(&turn_id, item, timestamp_ms);
             }
             ThreadItemPayload::EnteredReviewMode { review, .. } => {
                 if from_replay {
@@ -925,7 +948,8 @@ impl ChatWidget {
                 model,
                 reasoning_effort,
                 agents_states,
-            } => self.on_collab_agent_tool_call(ThreadItemPayload::CollabAgentToolCall {
+            } => self.on_collab_agent_tool_call_at(
+                ThreadItemPayload::CollabAgentToolCall {
                 id,
                 tool,
                 status,
@@ -935,9 +959,15 @@ impl ChatWidget {
                 model,
                 reasoning_effort,
                 agents_states,
-            }),
-            item @ ThreadItemPayload::SubAgentActivity { .. } => self.on_sub_agent_activity(item),
-            item @ ThreadItemPayload::DynamicToolCall { .. } => self.on_dynamic_tool_item(item),
+                },
+                timestamp_ms,
+            ),
+            item @ ThreadItemPayload::SubAgentActivity { .. } => {
+                self.handle_sub_agent_activity_now_at(item, timestamp_ms)
+            }
+            item @ ThreadItemPayload::DynamicToolCall { .. } => {
+                self.on_dynamic_tool_item_at(item, timestamp_ms)
+            }
             ThreadItemPayload::Sleep(_) => {}
         }
 

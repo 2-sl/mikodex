@@ -160,31 +160,24 @@ impl ChatWidget {
             }
 
             self.request_pending_usage_output_insertion_after_stream_shutdown();
-
         }
-
     }
-
-
 
     pub(super) fn flush_answer_stream_with_separator(&mut self) {
-
-        self.flush_answer_stream(/*completed_message*/ None, /*phase*/ None);
-
+        self.flush_answer_stream(
+            /*completed_message*/ None, /*phase*/ None, /*timestamp_ms*/ None,
+        );
     }
 
-
-
     fn flush_answer_stream(
-
         &mut self,
 
         completed_message: Option<&str>,
 
         phase: Option<MessagePhase>,
 
+        timestamp_ms: Option<i64>,
     ) {
-
         let had_stream_controller = self.stream_controller.is_some();
 
         if let Some(mut controller) = self.stream_controller.take() {
@@ -364,6 +357,8 @@ impl ChatWidget {
                     interrupted_item,
 
                     completed_item_id,
+
+                    timestamp_ms,
 
                     source,
 
@@ -588,23 +583,19 @@ impl ChatWidget {
         });
 
         let stream = if let Some(controller) = &self.stream_controller {
-
             let source = controller.source_snapshot();
 
-            let markdown = crate::git_action_directives::parse_assistant_markdown(&source, self.config.cwd.as_path());
+            let markdown = crate::git_action_directives::parse_assistant_markdown(
+                &source,
+                self.config.cwd.as_path(),
+            );
 
             let cell = history_cell::AgentMarkdownCell::from_parsed_message(
-
                 markdown.visible_markdown,
-
                 source,
-
                 &self.config.cwd,
-
                 visualizations.clone(),
-
                 &[],
-
             );
 
             Some(CapturedSideStream::Answer {
@@ -716,35 +707,33 @@ impl ChatWidget {
         };
 
         (stream, display)
-
     }
 
-
-
-
-
     pub(super) fn finalize_completed_assistant_message(
+        &mut self,
 
+        message: &str,
+
+        phase: Option<MessagePhase>,
+    ) {
+        self.finalize_completed_assistant_message_at(message, phase, None);
+    }
+
+    pub(super) fn finalize_completed_assistant_message_at(
         &mut self,
 
         message: &str,
 
         phase: Option<MessagePhase>,
 
+        timestamp_ms: Option<i64>,
     ) {
-
         if !message.trim().is_empty()
-
             && self
-
                 .stream_controller
-
                 .as_ref()
-
                 .is_none_or(|stream| !stream.has_text())
-
         {
-
             self.stream_controller = None;
 
             let displayed =
@@ -759,7 +748,7 @@ impl ChatWidget {
 
         // deltas dropped by a saturated transport cannot truncate the transcript.
 
-        self.flush_answer_stream(Some(message), phase);
+        self.flush_answer_stream(Some(message), phase, timestamp_ms);
 
         self.handle_stream_finished();
 
@@ -1298,7 +1287,18 @@ impl ChatWidget {
     /// An unphased message can finish while the turn still has work to do.
 
     pub(super) fn on_agent_message_item_completed(
+        &mut self,
 
+        item: AgentMessageItem,
+
+        turn_id: &str,
+
+        from_replay: bool,
+    ) {
+        self.on_agent_message_item_completed_at(item, turn_id, from_replay, None);
+    }
+
+    pub(super) fn on_agent_message_item_completed_at(
         &mut self,
 
         item: AgentMessageItem,
@@ -1307,12 +1307,10 @@ impl ChatWidget {
 
         from_replay: bool,
 
+        timestamp_ms: Option<i64>,
     ) {
-
         if !from_replay && let Some(questions) = &item.questions {
-
             self.add_async_questions(&item.id, questions);
-
         }
 
         if self.transcript.has_replayed_cloud_text(turn_id, &item.id) {
@@ -1546,25 +1544,19 @@ impl ChatWidget {
             });
 
             let mut cell = history_cell::AgentMarkdownCell::from_parsed_message(
-
                 parsed.visible_markdown.clone(),
-
                 message.clone(),
-
                 self.config.cwd.as_path(),
-
                 context,
-
                 questions,
-
             )
-
-            .with_phase(item.phase.clone());
+            .with_phase(item.phase.clone())
+            .with_timestamp(crate::clock_format::local_timestamp_from_unix_ms(
+                timestamp_ms,
+            ));
 
             if parsed.visible_markdown.is_empty() {
-
                 cell = cell.with_copy_source(/*source*/ None);
-
             }
 
             if cloud && (from_replay && !completing || order < 0) {
@@ -1606,17 +1598,16 @@ impl ChatWidget {
             }
 
             self.request_redraw();
-
         } else if !unrelated_activity {
-
             if cloud {
-
                 self.transcript.active_streamed_agent_message = Some(key.clone());
-
             }
 
-            self.finalize_completed_assistant_message(&message, item.phase.clone());
-
+            self.finalize_completed_assistant_message_at(
+                &message,
+                item.phase.clone(),
+                timestamp_ms,
+            );
         }
 
         if self.transcript.last_flushed_agent_message.as_ref() == Some(&key) {
@@ -1886,23 +1877,40 @@ impl ChatWidget {
         // queue is flushed to avoid reordering (e.g., ExecEnd before ExecBegin).
 
         if self.stream_controller.is_some() || !self.interrupts.is_empty() {
-
             push(&mut self.interrupts, payload);
-
         } else {
-
             handle(self, payload);
-
         }
-
     }
 
+    pub(super) fn defer_or_handle_item_started_at(
+        &mut self,
+        item: ThreadItemPayload,
+        timestamp_ms: Option<i64>,
+        handle: impl FnOnce(&mut Self, ThreadItemPayload, Option<i64>),
+    ) {
+        if self.stream_controller.is_some() || !self.interrupts.is_empty() {
+            self.interrupts.push_item_started_at(item, timestamp_ms);
+        } else {
+            handle(self, item, timestamp_ms);
+        }
+    }
 
+    pub(super) fn defer_or_handle_item_completed_at(
+        &mut self,
+        item: ThreadItemPayload,
+        timestamp_ms: Option<i64>,
+        handle: impl FnOnce(&mut Self, ThreadItemPayload, Option<i64>),
+    ) {
+        if self.stream_controller.is_some() || !self.interrupts.is_empty() {
+            self.interrupts.push_item_completed_at(item, timestamp_ms);
+        } else {
+            handle(self, item, timestamp_ms);
+        }
+    }
 
     pub(super) fn handle_stream_finished(&mut self) {
-
         if self.task_complete_pending {
-
             self.bottom_pane.hide_status_indicator();
 
             self.task_complete_pending = false;

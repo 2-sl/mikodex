@@ -201,6 +201,13 @@ pub(crate) fn plain_lines(lines: impl IntoIterator<Item = Line<'static>>) -> Vec
 /// intact by adaptive wrapping). Concrete types only need to override
 /// heights when they apply additional layout logic beyond what
 /// `Paragraph::line_count` captures.
+pub(crate) fn timestamped_tool_call_label(label: String, timestamp: Option<&str>) -> String {
+    match timestamp {
+        Some(timestamp) => format!("{label} \u{2022} {timestamp}"),
+        None => label,
+    }
+}
+
 pub(crate) trait HistoryCell: std::fmt::Debug + Send + Sync + Any {
     /// Retain reasoning inside an activity group, or return it for normal insertion.
     /// Call positions stay fixed as in-flight calls complete; other history cells decline it.

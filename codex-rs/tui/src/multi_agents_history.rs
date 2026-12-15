@@ -6,7 +6,10 @@ use crate::history_cell::HistoryCell;
 #[derive(Debug)]
 pub(crate) struct CollabHistoryCell {
     rendered: LabeledToolCell<WebHyperlinkHistoryCell>,
+
     unresolved: Option<Box<Unresolved>>,
+
+    timestamp: Option<chrono::DateTime<chrono::Local>>,
 }
 
 #[derive(Debug)]
@@ -45,12 +48,20 @@ pub(crate) fn tool_call_history_cell(
     });
     Some(CollabHistoryCell {
         rendered,
+
         unresolved,
+
+        timestamp: None,
     })
 }
 
 impl CollabHistoryCell {
-    pub(crate) fn with_timestamp(mut self, timestamp: Option<chrono::DateTime<chrono::Local>>) -> Self {
+    pub(crate) fn with_timestamp(
+        mut self,
+        timestamp: Option<chrono::DateTime<chrono::Local>>,
+    ) -> Self {
+        self.timestamp = timestamp.clone();
+
         self.rendered = self.rendered.with_timestamp(timestamp);
         self
     }
@@ -72,6 +83,7 @@ impl CollabHistoryCell {
             return None;
         }
         tool_call_history_cell(&source.item, source.spawn_request.as_ref(), metadata)
+            .map(|cell| cell.with_timestamp(self.timestamp.clone()))
     }
 }
 

@@ -60,9 +60,11 @@ state with an installed Codex.
   with a Korean 2-set keyboard layout active. For example, `/벼ㅑㅅ` and `/ㄷ턋`
   are accepted as `/quit` and `/exit`; the same conversion works for other
   built-in commands.
-- **Inline activity timestamps.** Assistant timestamps stay on their message line.
-  Collapsed tool-output timestamps appear beside the `+ N lines (Ctrl+T to expand)`
-  control and at the end of grouped `N tool calls` summaries.
+- **Inline activity timestamps.** Assistant messages use their recorded completion
+  time, and tools use their recorded start time, so replay and message correction do
+  not replace the displayed time with the time of a later redraw. Collapsed tool
+  output and grouped summaries, including command-only groups, retain the last tool's
+  timestamp. Narrow panels may wrap a timestamp onto the same logical footer.
 - **Animated chat backgrounds.** The built-in Codex logo animation runs when no
   personal background image is configured. During chat sessions, the animation
   or selected image remains visible as a subtle watermark in unused transcript
@@ -131,7 +133,7 @@ An open side session is an independent panel: place it in a custom layout and re
 
 ![Assistant messages and turn durations with inline timestamps](docs/assets/showcase/inline-timestamps.gif)
 
-Assistant messages, collapsed tool-output controls, and grouped `N tool calls` summaries show inline timestamps. A grouped summary uses the time of its last tool call.
+Assistant messages, collapsed tool-output controls, and grouped tool summaries show inline timestamps. The assistant uses its recorded completion time; tools use their recorded start time. Group summaries use the last tool's time, including command-only summaries, and corrections or replay preserve that value.
 
 ## Build and run
 

@@ -69,10 +69,14 @@ impl WebSearchCell {
         mut self,
         timestamp: Option<chrono::DateTime<chrono::Local>>,
     ) -> Self {
+        self.set_timestamp(timestamp);
+        self
+    }
+
+    pub(crate) fn set_timestamp(&mut self, timestamp: Option<chrono::DateTime<chrono::Local>>) {
         if let Some(timestamp) = timestamp {
             self.timestamp = crate::clock_format::format_local_timestamp(timestamp);
         }
-        self
     }
 
     pub(crate) fn call_id(&self) -> &str {

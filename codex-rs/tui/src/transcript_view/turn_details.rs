@@ -139,11 +139,16 @@ impl ToolGroup {
         let (explored, ran) = (self.explored, self.ran);
         if calls.len() > 1 && explored + ran == calls.len() {
             let noun = if ran == 1 { "command" } else { "commands" };
-            return match (explored, ran) {
+            let summary = match (explored, ran) {
                 (0, _) => format!("Ran {ran} {noun}"),
                 (_, 0) => "Explored files".into(),
                 _ => format!("Explored files · ran {ran} {noun}"),
             };
+            let timestamp = calls
+                .last()
+                .and_then(|last| last.rsplit_once(" \u{2022} "))
+                .map(|(_, timestamp)| timestamp);
+            return crate::history_cell::timestamped_tool_call_label(summary, timestamp);
         }
         let mut lines = calls.last().into_iter().flat_map(|last| last.lines());
         let mut label = lines
@@ -445,6 +450,24 @@ impl TranscriptView {
 #[cfg(test)]
 mod mikodex_tests {
     use super::ToolGroup;
+
+    #[test]
+    fn mikodex_grouped_commands_summary_keeps_the_last_timestamp() {
+        let group = ToolGroup {
+            calls: vec![
+                "Read Cargo.toml \u{2022} 5:00 PM".into(),
+                "Sent terminal input \u{00b7} cargo test \u{2022} 5:01 PM".into(),
+            ],
+            explored: 1,
+            ran: 1,
+            ..ToolGroup::default()
+        };
+
+        assert_eq!(
+            group.label(),
+            "Explored files \u{00b7} ran 1 command \u{2022} 5:01 PM"
+        );
+    }
 
     #[test]
     fn grouped_tool_call_summary_keeps_last_call_timestamp_at_the_end() {

@@ -148,6 +148,9 @@ impl ThreadView {
                 copy_source,
                 cwd,
                 inline_visualization_context,
+
+                timestamp_ms,
+
                 scrollback_reflow,
                 deferred_history_cell,
             } => {
@@ -158,7 +161,10 @@ impl ThreadView {
                 )
                 .with_copy_source(copy_source)
                 .with_completed_item(completed_item_id)
-                .with_current_timestamp();
+                .with_timestamp(crate::clock_format::local_timestamp_from_unix_ms(
+                    timestamp_ms,
+                ))
+                .with_current_timestamp_if_missing();
                 cell.interrupted_item = interrupted_item;
                 cell.phase = phase;
                 self.consolidate_agent_message(
@@ -202,7 +208,6 @@ impl ThreadView {
                 cell,
                 preserve_scrollback,
             } => {
-                let cell = cell.with_current_timestamp();
                 let belongs_to_item = |cell: &Arc<dyn HistoryCell>| {
                     cell.as_any()
                         .downcast_ref::<AgentMarkdownCell>()
@@ -212,6 +217,20 @@ impl ThreadView {
                             .downcast_ref::<history_cell::PendingAgentMessageCell>()
                             .is_some_and(|cell| cell.0 == item)
                 };
+                let previous_timestamp = self
+                    .transcript_cells
+                    .iter()
+                    .find(|existing| belongs_to_item(existing))
+                    .and_then(|existing| {
+                        existing
+                            .as_any()
+                            .downcast_ref::<history_cell::AgentMarkdownCell>()
+                    })
+                    .and_then(history_cell::AgentMarkdownCell::timestamp_text)
+                    .map(str::to_owned);
+                let cell = cell
+                    .with_timestamp_text_if_missing(previous_timestamp)
+                    .with_current_timestamp_if_missing();
                 let hidden = cell.copy_source() == Some("");
                 let Some(index) = self.transcript_cells.iter().position(belongs_to_item) else {
                     if !hidden {

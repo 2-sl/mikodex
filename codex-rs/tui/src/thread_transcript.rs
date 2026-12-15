@@ -45,6 +45,24 @@ pub(crate) use exploration_groups::older_exploration_group;
 
 pub(crate) type TranscriptCells = Vec<Arc<dyn HistoryCell>>;
 
+/// Select one stable activity time for both live notifications and restored transcript items.
+/// Assistant messages use completion time; tools use start time. Older records fall back to the
+/// other lifecycle edge when the preferred timestamp was not recorded.
+pub(crate) fn timestamp_ms_for_item(
+    item: &codex_app_server_protocol::ThreadItemPayload,
+    started_at_ms: Option<i64>,
+    completed_at_ms: Option<i64>,
+) -> Option<i64> {
+    if matches!(
+        item,
+        codex_app_server_protocol::ThreadItemPayload::AgentMessage { .. }
+    ) {
+        completed_at_ms.or(started_at_ms)
+    } else {
+        started_at_ms.or(completed_at_ms)
+    }
+}
+
 /// Positions within one recovery page. Client IDs also locate optimistic prompts.
 #[derive(Debug, Default)]
 pub(crate) struct RecoveryOrder {
@@ -210,15 +228,11 @@ fn thread_items_with_timestamps_to_transcript_cells(
     let mut cells: TranscriptCells = Vec::new();
     let mut pending = None;
     for timed_item in items {
-        let started_at =
-            crate::clock_format::local_timestamp_from_unix_ms(timed_item.started_at_ms);
-        let completed_at =
-            crate::clock_format::local_timestamp_from_unix_ms(timed_item.completed_at_ms);
-        let timestamp = if matches!(&timed_item.payload, ThreadItemPayload::AgentMessage { .. }) {
-            completed_at.or(started_at)
-        } else {
-            started_at.or(completed_at)
-        };
+        let timestamp = crate::clock_format::local_timestamp_from_unix_ms(timestamp_ms_for_item(
+            &timed_item.payload,
+            timed_item.started_at_ms,
+            timed_item.completed_at_ms,
+        ));
         let item = timed_item.payload;
         if matches!(item, ThreadItemPayload::Reasoning { .. })
             && let Some(group) = &mut pending
@@ -436,4 +450,32 @@ fn item_to_cells(
         other => cells.extend(other_items::cells(other, cwd, timestamp)),
     }
     cells
+}
+
+#[cfg(test)]
+mod mikodex_timestamp_tests {
+    use super::timestamp_ms_for_item;
+    use codex_app_server_protocol::ThreadItemPayload;
+
+    #[test]
+    fn mikodex_item_timestamp_uses_stable_lifecycle_edge() {
+        let assistant = ThreadItemPayload::AgentMessage {
+            moderation: None,
+            id: "assistant".into(),
+            text: "answer".into(),
+            phase: None,
+            memory_citation: None,
+            delivery: None,
+            questions: None,
+        };
+        let tool = ThreadItemPayload::ContextCompaction { id: "tool".into() };
+
+        assert_eq!(
+            timestamp_ms_for_item(&assistant, Some(10), Some(20)),
+            Some(20)
+        );
+        assert_eq!(timestamp_ms_for_item(&assistant, Some(10), None), Some(10));
+        assert_eq!(timestamp_ms_for_item(&tool, Some(10), Some(20)), Some(10));
+        assert_eq!(timestamp_ms_for_item(&tool, None, Some(20)), Some(20));
+    }
 }

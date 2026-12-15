@@ -554,26 +554,27 @@ impl ChatWidget {
         }
         match notification.turn.status {
             TurnStatus::Completed => {
-                let last_agent_message = final_agent_message(
+                let last_agent_message = final_agent_message_with_timestamp(
                     &notification.turn,
                     self.is_realtime_delegated_reasoning_turn(&notification.turn.id),
                 );
-                if let Some((item, _)) = last_agent_message
+                if let Some((item, _, _)) = last_agent_message
                     && needs_agent_message(
                         self.transcript.last_completed_agent_message.as_ref(),
                         &notification.turn.id,
                         item,
                     )
                 {
-                    self.handle_thread_item(
+                    self.handle_thread_item_at(
                         item.clone(),
                         notification.turn.id.clone(),
                         replay_kind
                             .map_or(ThreadItemRenderSource::Live, ThreadItemRenderSource::Replay),
+                        last_agent_message.and_then(|(_, _, timestamp_ms)| timestamp_ms),
                     );
                 }
                 if replay_kind.is_none()
-                    && let Some((item, _)) = last_agent_message
+                    && let Some((item, _, _)) = last_agent_message
                 {
                     self.speak_completed_realtime_delegation(&notification.turn.id, item);
                 }
@@ -584,7 +585,7 @@ impl ChatWidget {
                 self.flush_generated_images(&notification.turn.id);
                 let completion = self.completion_cell(&notification.turn, replay_kind);
                 self.on_task_complete(
-                    last_agent_message.map(|(_, text)| text.to_owned()),
+                    last_agent_message.map(|(_, text, _)| text.to_owned()),
                     completion,
                     replay_kind.is_some(),
                 );
@@ -668,6 +669,7 @@ impl ChatWidget {
         replay_kind: Option<ReplayKind>,
     ) {
         self.restore_realtime_transcripts_before_turn(&notification.turn_id);
+        let timestamp_ms = Some(notification.started_at_ms);
         match notification.item.payload {
             ThreadItemPayload::UserMessage {
                 content, client_id, ..
@@ -754,15 +756,23 @@ impl ChatWidget {
             }
             item @ ThreadItemPayload::CommandExecution { .. } => {
                 // Buffered notifications were received from this thread's live subscription.
-                self.on_command_execution_started(item, ThreadItemRenderSource::Live)
+                self.on_command_execution_started_at(
+                    item,
+                    ThreadItemRenderSource::Live,
+                    timestamp_ms,
+                )
             }
             ThreadItemPayload::FileChange { id: _, changes, .. } => {
-                self.on_patch_apply_begin(file_update_changes_to_display(changes));
+                self.on_patch_apply_begin_at(file_update_changes_to_display(changes), timestamp_ms);
             }
-            item @ ThreadItemPayload::McpToolCall { .. } => self.on_mcp_tool_call_started(item),
-            item @ ThreadItemPayload::DynamicToolCall { .. } => self.on_dynamic_tool_item(item),
+            item @ ThreadItemPayload::McpToolCall { .. } => {
+                self.on_mcp_tool_call_started_at(item, timestamp_ms)
+            }
+            item @ ThreadItemPayload::DynamicToolCall { .. } => {
+                self.on_dynamic_tool_item_at(item, timestamp_ms)
+            }
             ThreadItemPayload::WebSearch(item) => {
-                self.on_web_search_begin(item.id);
+                self.on_web_search_begin_at(item.id, timestamp_ms);
             }
             ThreadItemPayload::ImageGeneration(_) => {
                 self.on_image_generation_begin();
@@ -777,7 +787,8 @@ impl ChatWidget {
                 model,
                 reasoning_effort,
                 agents_states,
-            } => self.on_collab_agent_tool_call(ThreadItemPayload::CollabAgentToolCall {
+            } => self.on_collab_agent_tool_call_at(
+                ThreadItemPayload::CollabAgentToolCall {
                 id,
                 tool,
                 status,
@@ -787,7 +798,9 @@ impl ChatWidget {
                 model,
                 reasoning_effort,
                 agents_states,
-            }),
+                },
+                timestamp_ms,
+            ),
             ThreadItemPayload::EnteredReviewMode { review, .. } if replay_kind.is_none() => {
                 self.enter_review_mode_with_hint(review, /*from_replay*/ false);
             }
@@ -830,14 +843,22 @@ impl ChatWidget {
         }
         let was_finished =
             std::mem::replace(&mut self.transcript.recording_finished_cloud_text, true);
+        let timestamp_ms = crate::thread_transcript::timestamp_ms_for_item(
+            &notification.item.payload,
+            notification.item.started_at_ms,
+            notification.item.completed_at_ms,
+        );
+
         match notification.item.payload {
             item @ ThreadItemPayload::CommandExecution { .. } => {
-                self.on_command_execution_completed(item)
+                self.on_command_execution_completed_at(item, timestamp_ms)
             }
-            item => self.handle_thread_item(
+
+            item => self.handle_thread_item_at(
                 item,
                 notification.turn_id,
                 replay_kind.map_or(ThreadItemRenderSource::Live, ThreadItemRenderSource::Replay),
+                timestamp_ms,
             ),
         }
         self.transcript.recording_finished_cloud_text = was_finished;
@@ -847,17 +868,38 @@ impl ChatWidget {
 /// Select the final reply that can be displayed when streaming events were missed.
 pub(crate) fn final_agent_message(
     turn: &Turn,
+
     realtime_delegated: bool,
 ) -> Option<(&ThreadItemPayload, &str)> {
-    turn.item_payloads().rev().find_map(|item| match item {
+    final_agent_message_with_timestamp(turn, realtime_delegated).map(|(item, text, _)| (item, text))
+}
+
+fn final_agent_message_with_timestamp(
+    turn: &Turn,
+
+    realtime_delegated: bool,
+) -> Option<(&ThreadItemPayload, &str, Option<i64>)> {
+    turn.items.iter().rev().find_map(|timed_item| {
+        let item = &timed_item.payload;
+
+        match item {
         ThreadItemPayload::AgentMessage {
             text,
+
             phase: Some(MessagePhase::FinalAnswer) | None,
             ..
-        } if !realtime_delegated || !realtime::is_private_realtime_agent_item(item) => {
-            Some((item, text.as_str()))
-        }
+            } if !realtime_delegated || !realtime::is_private_realtime_agent_item(item) => Some((
+                item,
+                text.as_str(),
+                crate::thread_transcript::timestamp_ms_for_item(
+                    item,
+                    timed_item.started_at_ms,
+                    timed_item.completed_at_ms,
+                ),
+            )),
+
         _ => None,
+        }
     })
 }
 

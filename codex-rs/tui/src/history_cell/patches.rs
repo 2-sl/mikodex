@@ -48,7 +48,10 @@ impl HistoryCell for PatchHistoryCell {
             ),
             _ => "Edited files".into(),
         };
-        vec![label]
+        vec![super::timestamped_tool_call_label(
+            label,
+            self.timestamp.as_deref(),
+        )]
     }
 
     fn activity_ids(&self) -> Vec<String> {
@@ -145,7 +148,10 @@ impl PatchFailureCell {
 
 impl HistoryCell for PatchFailureCell {
     fn tool_call_labels(&self) -> Vec<String> {
-        vec!["Failed to apply patch".into()]
+        vec![super::timestamped_tool_call_label(
+            "Failed to apply patch".into(),
+            self.timestamp.as_deref(),
+        )]
     }
 
     fn activity_ids(&self) -> Vec<String> {
@@ -461,7 +467,10 @@ impl HistoryCell for ImageGenerationHistoryCell {
         } else {
             "Generated image"
         };
-        vec![label.into()]
+        vec![super::timestamped_tool_call_label(
+            label.into(),
+            self.timestamp.as_deref(),
+        )]
     }
 
     fn display_lines(&self, _width: u16) -> Vec<Line<'static>> {

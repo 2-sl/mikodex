@@ -4,6 +4,14 @@ use super::*;
 
 impl ChatWidget {
     pub(super) fn on_dynamic_tool_item(&mut self, item: ThreadItemPayload) {
+        self.on_dynamic_tool_item_at(item, None);
+    }
+
+    pub(super) fn on_dynamic_tool_item_at(
+        &mut self,
+        item: ThreadItemPayload,
+        timestamp_ms: Option<i64>,
+    ) {
         let started = matches!(
             &item,
             ThreadItemPayload::DynamicToolCall {
@@ -11,20 +19,26 @@ impl ChatWidget {
                 ..
             }
         );
-        self.defer_or_handle(
-            item,
-            |interrupts, item| {
                 if started {
-                    interrupts.push_item_started(item);
+            self.defer_or_handle_item_started_at(item, timestamp_ms, |this, item, timestamp_ms| {
+                this.handle_dynamic_tool_item_now(item, timestamp_ms);
+            });
                 } else {
-                    interrupts.push_item_completed(item);
-                }
+            self.defer_or_handle_item_completed_at(
+                item,
+                timestamp_ms,
+                |this, item, timestamp_ms| {
+                    this.handle_dynamic_tool_item_now(item, timestamp_ms);
             },
-            Self::handle_dynamic_tool_item_now,
         );
     }
+    }
 
-    pub(crate) fn handle_dynamic_tool_item_now(&mut self, item: ThreadItemPayload) {
+    pub(crate) fn handle_dynamic_tool_item_now(
+        &mut self,
+        item: ThreadItemPayload,
+        timestamp_ms: Option<i64>,
+    ) {
         let ThreadItemPayload::DynamicToolCall { id, .. } = &item else {
             return;
         };
@@ -34,7 +48,11 @@ impl ChatWidget {
             if !cell.is_active() {
                 self.transcript.dynamic_calls.remove(&id);
             }
-        } else if let Some(cell) = history_cell::DynamicToolCallCell::from_item(item) {
+        } else if let Some(cell) = history_cell::DynamicToolCallCell::from_item(item).map(|cell| {
+            cell.with_timestamp(crate::clock_format::local_timestamp_from_unix_ms(
+                timestamp_ms,
+            ))
+        }) {
             self.flush_answer_stream_with_separator();
             if cell.is_active() {
                 self.transcript

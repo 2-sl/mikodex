@@ -9,12 +9,33 @@ use codex_utils_path_uri::LegacyAppPathString;
 
 impl ChatWidget {
     pub(super) fn on_patch_apply_begin(&mut self, changes: HashMap<PathBuf, FileChange>) {
-        self.add_to_history(history_cell::new_patch_event(changes, &self.config.cwd));
+        self.on_patch_apply_begin_at(changes, None);
+    }
+    pub(super) fn on_patch_apply_begin_at(
+        &mut self,
+        changes: HashMap<PathBuf, FileChange>,
+        timestamp_ms: Option<i64>,
+    ) {
+        let timestamp = crate::clock_format::local_timestamp_from_unix_ms(timestamp_ms);
+        self.add_to_history(
+            history_cell::new_patch_event(changes, &self.config.cwd).with_timestamp(timestamp),
+        );
     }
 
     pub(super) fn on_view_image_tool_call(&mut self, id: String, path: LegacyAppPathString) {
+        self.on_view_image_tool_call_at(id, path, None);
+    }
+    pub(super) fn on_view_image_tool_call_at(
+        &mut self,
+        id: String,
+        path: LegacyAppPathString,
+        timestamp_ms: Option<i64>,
+    ) {
         self.flush_answer_stream_with_separator();
-        self.add_to_history(history_cell::new_view_image_tool_call(id, path));
+        let timestamp = crate::clock_format::local_timestamp_from_unix_ms(timestamp_ms);
+        self.add_to_history(
+            history_cell::new_view_image_tool_call(id, path).with_timestamp(timestamp),
+        );
         self.request_redraw();
     }
 
@@ -30,13 +51,23 @@ impl ChatWidget {
         turn_id: &str,
         item: codex_app_server_protocol::ImageGenerationItem,
     ) {
+        self.on_image_generation_end_at(turn_id, item, None);
+    }
+    pub(super) fn on_image_generation_end_at(
+        &mut self,
+        turn_id: &str,
+        item: codex_app_server_protocol::ImageGenerationItem,
+        timestamp_ms: Option<i64>,
+    ) {
         self.flush_answer_stream_with_separator();
+        let timestamp = crate::clock_format::local_timestamp_from_unix_ms(timestamp_ms);
         let image = history_cell::new_image_generation_call(
             item.id,
             &item.status,
             item.revised_prompt,
             item.saved_path,
-        );
+        )
+        .with_timestamp(timestamp);
         if self.local_settings.transcript_mode.is_owned()
             && !turn_id.is_empty()
             && image.is_turn_output()
@@ -61,37 +92,59 @@ impl ChatWidget {
     }
 
     pub(super) fn on_file_change_completed(&mut self, item: ThreadItemPayload) {
-        self.defer_or_handle(
-            item,
-            InterruptManager::push_item_completed,
-            Self::handle_file_change_completed_now,
-        );
+        self.on_file_change_completed_at(item, None);
+    }
+    pub(super) fn on_file_change_completed_at(
+        &mut self,
+        item: ThreadItemPayload,
+        timestamp_ms: Option<i64>,
+    ) {
+        self.defer_or_handle_item_completed_at(item, timestamp_ms, |this, item, timestamp_ms| {
+            this.handle_file_change_completed_now_at(item, timestamp_ms);
+        });
     }
 
     pub(super) fn on_mcp_tool_call_started(&mut self, item: ThreadItemPayload) {
-        self.defer_or_handle(
-            item,
-            InterruptManager::push_item_started,
-            Self::handle_mcp_tool_call_started_now,
-        );
+        self.on_mcp_tool_call_started_at(item, None);
+    }
+    pub(super) fn on_mcp_tool_call_started_at(
+        &mut self,
+        item: ThreadItemPayload,
+        timestamp_ms: Option<i64>,
+    ) {
+        self.defer_or_handle_item_started_at(item, timestamp_ms, |this, item, timestamp_ms| {
+            this.handle_mcp_tool_call_started_now_at(item, timestamp_ms);
+        });
     }
 
     pub(super) fn on_mcp_tool_call_completed(&mut self, item: ThreadItemPayload) {
-        self.defer_or_handle(
-            item,
-            InterruptManager::push_item_completed,
-            Self::handle_mcp_tool_call_completed_now,
-        );
+        self.on_mcp_tool_call_completed_at(item, None);
+    }
+    pub(super) fn on_mcp_tool_call_completed_at(
+        &mut self,
+        item: ThreadItemPayload,
+        timestamp_ms: Option<i64>,
+    ) {
+        self.defer_or_handle_item_completed_at(item, timestamp_ms, |this, item, timestamp_ms| {
+            this.handle_mcp_tool_call_completed_now_at(item, timestamp_ms);
+        });
     }
 
     pub(super) fn on_web_search_begin(&mut self, call_id: String) {
+        self.on_web_search_begin_at(call_id, None);
+    }
+    pub(super) fn on_web_search_begin_at(&mut self, call_id: String, timestamp_ms: Option<i64>) {
         self.flush_answer_stream_with_separator();
         self.flush_active_cell();
-        self.transcript.active_cell = Some(Box::new(history_cell::new_active_web_search_call(
+        let timestamp = crate::clock_format::local_timestamp_from_unix_ms(timestamp_ms);
+        self.transcript.active_cell = Some(Box::new(
+            history_cell::new_active_web_search_call(
             call_id,
             String::new(),
             self.local_settings.tui.animations && self.local_settings.tui.effects.progress,
-        )));
+            )
+            .with_timestamp(timestamp),
+        ));
         self.bump_active_cell_revision();
         self.request_redraw();
     }
@@ -102,7 +155,17 @@ impl ChatWidget {
         query: String,
         action: codex_app_server_protocol::WebSearchAction,
     ) {
+        self.on_web_search_end_at(call_id, query, action, None);
+    }
+    pub(super) fn on_web_search_end_at(
+        &mut self,
+        call_id: String,
+        query: String,
+        action: codex_app_server_protocol::WebSearchAction,
+        timestamp_ms: Option<i64>,
+    ) {
         self.flush_answer_stream_with_separator();
+        let timestamp = crate::clock_format::local_timestamp_from_unix_ms(timestamp_ms);
         let mut handled = false;
         if let Some(cell) = self
             .transcript
@@ -111,6 +174,7 @@ impl ChatWidget {
             .and_then(|cell| cell.as_any_mut().downcast_mut::<WebSearchCell>())
             && cell.call_id() == call_id
         {
+            cell.set_timestamp(timestamp.clone());
             cell.update(action.clone(), query.clone());
             cell.complete();
             self.bump_active_cell_revision();
@@ -119,7 +183,9 @@ impl ChatWidget {
         }
 
         if !handled {
-            self.add_to_history(history_cell::new_web_search_call(call_id, query, action));
+            self.add_to_history(
+                history_cell::new_web_search_call(call_id, query, action).with_timestamp(timestamp),
+            );
         }
     }
 
@@ -130,6 +196,13 @@ impl ChatWidget {
     }
 
     pub(super) fn on_collab_agent_tool_call(&mut self, item: ThreadItemPayload) {
+        self.on_collab_agent_tool_call_at(item, None);
+    }
+    pub(super) fn on_collab_agent_tool_call_at(
+        &mut self,
+        item: ThreadItemPayload,
+        timestamp_ms: Option<i64>,
+    ) {
         let ThreadItemPayload::CollabAgentToolCall {
             id, tool, status, ..
         } = &item
@@ -156,7 +229,13 @@ impl ChatWidget {
             cached_spawn_request.as_ref(),
             |thread_id| self.collab_agent_metadata(thread_id),
         ) {
-            self.on_collab_event(cell.with_current_timestamp());
+            let timestamp = crate::clock_format::local_timestamp_from_unix_ms(timestamp_ms);
+            let cell = cell.with_timestamp(timestamp);
+            self.on_collab_event(if timestamp_ms.is_some() {
+                cell
+            } else {
+                cell.with_current_timestamp()
+            });
         }
     }
 
@@ -176,23 +255,55 @@ impl ChatWidget {
     }
 
     fn handle_sub_agent_activity_now(&mut self, item: ThreadItemPayload) {
+        self.handle_sub_agent_activity_now_at(item, None);
+    }
+
+    pub(crate) fn handle_sub_agent_activity_now_at(
+        &mut self,
+        item: ThreadItemPayload,
+        timestamp_ms: Option<i64>,
+    ) {
         if let Some(cell) = multi_agents::sub_agent_activity_history_cell(&item) {
-            self.on_collab_event(cell);
+            let timestamp = crate::clock_format::local_timestamp_from_unix_ms(timestamp_ms);
+            let cell = cell.with_timestamp(timestamp);
+            self.on_collab_event(if timestamp_ms.is_some() {
+                cell
+            } else {
+                cell.with_current_timestamp()
+            });
         }
     }
 
     pub(crate) fn handle_file_change_completed_now(&mut self, item: ThreadItemPayload) {
+        self.handle_file_change_completed_now_at(item, None);
+    }
+    pub(crate) fn handle_file_change_completed_now_at(
+        &mut self,
+        item: ThreadItemPayload,
+        timestamp_ms: Option<i64>,
+    ) {
         let ThreadItemPayload::FileChange { status, .. } = item else {
             return;
         };
         // If the patch was successful, just let the "Edited" block stand.
         // Otherwise, add a failure block.
         if matches!(status, codex_app_server_protocol::PatchApplyStatus::Failed) {
-            self.add_to_history(history_cell::new_patch_apply_failure(String::new()));
+            let timestamp = crate::clock_format::local_timestamp_from_unix_ms(timestamp_ms);
+            self.add_to_history(
+                history_cell::new_patch_apply_failure(String::new()).with_timestamp(timestamp),
+            );
         }
     }
 
     pub(crate) fn handle_mcp_tool_call_started_now(&mut self, item: ThreadItemPayload) {
+        self.handle_mcp_tool_call_started_now_at(item, None);
+    }
+
+    pub(crate) fn handle_mcp_tool_call_started_now_at(
+        &mut self,
+        item: ThreadItemPayload,
+        timestamp_ms: Option<i64>,
+    ) {
         let ThreadItemPayload::McpToolCall {
             id,
             server,
@@ -211,28 +322,41 @@ impl ChatWidget {
             tool,
             arguments: Some(arguments),
         };
+        let timestamp = crate::clock_format::local_timestamp_from_unix_ms(timestamp_ms);
         if invocation.is_computer_activity() {
             let call = history_cell::new_active_mcp_tool_call(
                 id,
                 invocation,
                 self.local_settings.tui.animations && self.local_settings.tui.effects.progress,
-            );
+            )
+            .with_timestamp(timestamp.clone());
             self.update_computer_activity(|cell| cell.start(call));
             self.bump_active_cell_revision();
             self.request_redraw();
             return;
         }
         self.flush_active_cell();
-        self.transcript.active_cell = Some(Box::new(history_cell::new_active_mcp_tool_call(
+        self.transcript.active_cell = Some(Box::new(
+            history_cell::new_active_mcp_tool_call(
             id,
             invocation,
             self.local_settings.tui.animations && self.local_settings.tui.effects.progress,
-        )));
+            )
+            .with_timestamp(timestamp),
+        ));
         self.bump_active_cell_revision();
         self.request_redraw();
     }
 
     pub(crate) fn handle_mcp_tool_call_completed_now(&mut self, item: ThreadItemPayload) {
+        self.handle_mcp_tool_call_completed_now_at(item, None);
+    }
+
+    pub(crate) fn handle_mcp_tool_call_completed_now_at(
+        &mut self,
+        item: ThreadItemPayload,
+        timestamp_ms: Option<i64>,
+    ) {
         self.flush_answer_stream_with_separator();
 
         let Some(McpHistory {
@@ -244,13 +368,14 @@ impl ChatWidget {
         else {
             return;
         };
-
+        let timestamp = crate::clock_format::local_timestamp_from_unix_ms(timestamp_ms);
         if invocation.is_computer_activity() {
             let call = history_cell::new_active_mcp_tool_call(
                 id,
                 invocation,
                 self.local_settings.tui.animations && self.local_settings.tui.effects.progress,
-            );
+            )
+            .with_timestamp(timestamp.clone());
             self.update_computer_activity(|cell| cell.complete(call, duration, result));
             self.bump_active_cell_revision();
             self.request_redraw();
@@ -263,14 +388,18 @@ impl ChatWidget {
             .as_mut()
             .and_then(|cell| cell.as_any_mut().downcast_mut::<McpToolCallCell>())
         {
-            Some(cell) if cell.call_id() == id => cell.complete(duration, result),
+            Some(cell) if cell.call_id() == id => {
+                cell.set_timestamp(timestamp.clone());
+                cell.complete(duration, result);
+            }
             _ => {
                 self.flush_active_cell();
                 let mut cell = history_cell::new_active_mcp_tool_call(
                     id,
                     invocation,
                     self.local_settings.tui.animations && self.local_settings.tui.effects.progress,
-                );
+                )
+                .with_timestamp(timestamp);
                 cell.complete(duration, result);
                 self.transcript.active_cell = Some(Box::new(cell));
             }
@@ -314,37 +443,45 @@ impl ChatWidget {
         }
     }
 
-    pub(crate) fn handle_queued_item_started_now(&mut self, item: ThreadItemPayload) {
+    pub(crate) fn handle_queued_item_started_now(
+        &mut self,
+        item: ThreadItemPayload,
+        timestamp_ms: Option<i64>,
+    ) {
         match item {
             item @ ThreadItemPayload::CommandExecution { .. } => {
-                self.handle_command_execution_started_now(item);
+                self.handle_command_execution_started_now_at(item, timestamp_ms);
             }
             item @ ThreadItemPayload::McpToolCall { .. } => {
-                self.handle_mcp_tool_call_started_now(item);
+                self.handle_mcp_tool_call_started_now_at(item, timestamp_ms);
             }
             item @ ThreadItemPayload::DynamicToolCall { .. } => {
-                self.handle_dynamic_tool_item_now(item)
+                self.handle_dynamic_tool_item_now(item, timestamp_ms)
             }
             _ => {}
         }
     }
 
-    pub(crate) fn handle_queued_item_completed_now(&mut self, item: ThreadItemPayload) {
+    pub(crate) fn handle_queued_item_completed_now(
+        &mut self,
+        item: ThreadItemPayload,
+        timestamp_ms: Option<i64>,
+    ) {
         match item {
             item @ ThreadItemPayload::CommandExecution { .. } => {
-                self.handle_command_execution_completed_now(item);
+                self.handle_command_execution_completed_now_at(item, timestamp_ms);
             }
             item @ ThreadItemPayload::FileChange { .. } => {
-                self.handle_file_change_completed_now(item)
+                self.handle_file_change_completed_now_at(item, timestamp_ms)
             }
             item @ ThreadItemPayload::McpToolCall { .. } => {
-                self.handle_mcp_tool_call_completed_now(item)
+                self.handle_mcp_tool_call_completed_now_at(item, timestamp_ms)
             }
             item @ ThreadItemPayload::DynamicToolCall { .. } => {
-                self.handle_dynamic_tool_item_now(item)
+                self.handle_dynamic_tool_item_now(item, timestamp_ms)
             }
             item @ ThreadItemPayload::SubAgentActivity { .. } => {
-                self.handle_sub_agent_activity_now(item)
+                self.handle_sub_agent_activity_now_at(item, timestamp_ms)
             }
             _ => {}
         }

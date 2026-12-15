@@ -657,12 +657,33 @@ impl AgentMarkdownCell {
         mut self,
         timestamp: Option<chrono::DateTime<chrono::Local>>,
     ) -> Self {
-        self.timestamp = timestamp.map(crate::clock_format::format_local_timestamp);
+        if let Some(timestamp) = timestamp {
+            self.timestamp = Some(crate::clock_format::format_local_timestamp(timestamp));
+        }
+        self
+    }
+
+    pub(crate) fn timestamp_text(&self) -> Option<&str> {
+        self.timestamp.as_deref()
+    }
+
+    pub(crate) fn with_timestamp_text_if_missing(mut self, timestamp: Option<String>) -> Self {
+        if self.timestamp.is_none() {
+            self.timestamp = timestamp;
+        }
         self
     }
 
     pub(crate) fn with_current_timestamp(self) -> Self {
         self.with_timestamp(Some(chrono::Local::now()))
+    }
+
+    pub(crate) fn with_current_timestamp_if_missing(self) -> Self {
+        if self.timestamp.is_some() {
+            self
+        } else {
+            self.with_current_timestamp()
+        }
     }
 
     /// Create a finalized source-backed assistant message cell.

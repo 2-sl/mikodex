@@ -173,10 +173,18 @@ impl ExecCell {
         call_id: &str,
         timestamp: Option<chrono::DateTime<chrono::Local>>,
     ) -> Self {
+        self.set_call_timestamp(call_id, timestamp);
+        self
+    }
+
+    pub(crate) fn set_call_timestamp(
+        &mut self,
+        call_id: &str,
+        timestamp: Option<chrono::DateTime<chrono::Local>>,
+    ) {
         if let Some(timestamp) = timestamp {
             self.timestamps.insert(call_id.to_owned(), timestamp);
         }
-        self
     }
 
     /// Marks the most recently matching call as finished and returns whether a call was found.

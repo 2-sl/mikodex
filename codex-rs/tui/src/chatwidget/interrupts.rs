@@ -25,8 +25,14 @@ pub(crate) enum QueuedInterrupt {
     },
     RequestPermissions(PermissionsApprovalRequest),
     RequestUserInput(UserInputRequest),
-    ItemStarted(ThreadItemPayload),
-    ItemCompleted(ThreadItemPayload),
+    ItemStarted {
+        item: ThreadItemPayload,
+        timestamp_ms: Option<i64>,
+    },
+    ItemCompleted {
+        item: ThreadItemPayload,
+        timestamp_ms: Option<i64>,
+    },
 }
 
 #[derive(Default)]
@@ -88,17 +94,35 @@ impl InterruptManager {
     }
 
     pub(crate) fn push_item_started(&mut self, item: ThreadItemPayload) {
-        self.queue.push_back(QueuedInterrupt::ItemStarted(item));
+        self.push_item_started_at(item, None);
+    }
+
+    pub(crate) fn push_item_started_at(
+        &mut self,
+        item: ThreadItemPayload,
+        timestamp_ms: Option<i64>,
+    ) {
+        self.queue
+            .push_back(QueuedInterrupt::ItemStarted { item, timestamp_ms });
     }
 
     pub(crate) fn push_item_completed(&mut self, item: ThreadItemPayload) {
-        self.queue.push_back(QueuedInterrupt::ItemCompleted(item));
+        self.push_item_completed_at(item, None);
+    }
+
+    pub(crate) fn push_item_completed_at(
+        &mut self,
+        item: ThreadItemPayload,
+        timestamp_ms: Option<i64>,
+    ) {
+        self.queue
+            .push_back(QueuedInterrupt::ItemCompleted { item, timestamp_ms });
     }
 
     pub(super) fn has_item_completion(&self, id: &str) -> bool {
         self.queue
             .iter()
-            .any(|queued| matches!(queued, QueuedInterrupt::ItemCompleted(item) if item.id() == id))
+            .any(|queued| matches!(queued, QueuedInterrupt::ItemCompleted { item, .. } if item.id() == id))
     }
 
     /// Settle background activity at turn end without opening queued prompts.
@@ -106,9 +130,11 @@ impl InterruptManager {
         let mut pending_prompts = VecDeque::new();
         while let Some(queued) = self.queue.pop_front() {
             match queued {
-                QueuedInterrupt::ItemStarted(item) => chat.handle_queued_item_started_now(item),
-                QueuedInterrupt::ItemCompleted(item) => {
-                    chat.handle_queued_item_completed_now(item);
+                QueuedInterrupt::ItemStarted { item, timestamp_ms } => {
+                    chat.handle_queued_item_started_now(item, timestamp_ms);
+                }
+                QueuedInterrupt::ItemCompleted { item, timestamp_ms } => {
+                    chat.handle_queued_item_completed_now(item, timestamp_ms);
                 }
                 prompt => pending_prompts.push_back(prompt),
             }
@@ -136,9 +162,11 @@ impl InterruptManager {
                 }
                 QueuedInterrupt::RequestPermissions(ev) => chat.handle_request_permissions_now(ev),
                 QueuedInterrupt::RequestUserInput(ev) => chat.handle_request_user_input_now(ev),
-                QueuedInterrupt::ItemStarted(item) => chat.handle_queued_item_started_now(item),
-                QueuedInterrupt::ItemCompleted(item) => {
-                    chat.handle_queued_item_completed_now(item);
+                QueuedInterrupt::ItemStarted { item, timestamp_ms } => {
+                    chat.handle_queued_item_started_now(item, timestamp_ms);
+                }
+                QueuedInterrupt::ItemCompleted { item, timestamp_ms } => {
+                    chat.handle_queued_item_completed_now(item, timestamp_ms);
                 }
             }
         }
@@ -170,7 +198,7 @@ impl QueuedInterrupt {
                 matches!(request, ResolvedAppServerRequest::UserInput { request_id }
                     if &ev.request_id == request_id)
             }
-            QueuedInterrupt::ItemStarted(_) | QueuedInterrupt::ItemCompleted(_) => false,
+            QueuedInterrupt::ItemStarted { .. } | QueuedInterrupt::ItemCompleted { .. } => false,
         }
     }
 }
@@ -300,7 +328,7 @@ mod tests {
         assert_eq!(manager.queue.len(), 1);
         assert!(matches!(
             manager.queue.front(),
-            Some(QueuedInterrupt::ItemStarted(_))
+            Some(QueuedInterrupt::ItemStarted { .. })
         ));
     }
 }

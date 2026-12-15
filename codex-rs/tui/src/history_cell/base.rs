@@ -104,17 +104,36 @@ impl<C: HistoryCell> HistoryCell for LabeledToolCell<C> {
 #[derive(Debug)]
 pub(crate) struct WebHyperlinkHistoryCell {
     lines: Vec<HyperlinkLine>,
+    timestamp: Option<String>,
 }
 
 impl WebHyperlinkHistoryCell {
     pub(crate) fn new(lines: Vec<Line<'static>>) -> Self {
         Self {
             lines: crate::terminal_hyperlinks::annotate_web_urls(lines),
+            timestamp: None,
         }
     }
 
     pub(crate) fn new_hyperlink_lines(lines: Vec<HyperlinkLine>) -> Self {
-        Self { lines }
+        Self {
+            lines,
+            timestamp: None,
+        }
+    }
+
+    pub(crate) fn with_timestamp(
+        mut self,
+        timestamp: Option<chrono::DateTime<chrono::Local>>,
+    ) -> Self {
+        if let Some(timestamp) = timestamp {
+            self.timestamp = Some(crate::clock_format::format_local_timestamp(timestamp));
+        }
+        self
+    }
+
+    pub(crate) fn with_current_timestamp(self) -> Self {
+        self.with_timestamp(Some(chrono::Local::now()))
     }
 
     pub(crate) fn with_tool_header(self, count: usize) -> LabeledToolCell<Self> {
@@ -138,11 +157,23 @@ impl WebHyperlinkHistoryCell {
 
 impl HistoryCell for WebHyperlinkHistoryCell {
     fn display_lines(&self, _width: u16) -> Vec<Line<'static>> {
-        self.lines.iter().map(|line| line.line.clone()).collect()
+        let mut lines = self
+            .lines
+            .iter()
+            .map(|line| line.line.clone())
+            .collect::<Vec<_>>();
+        if let Some(timestamp) = &self.timestamp {
+            crate::terminal_hyperlinks::append_timestamp_to_lines(&mut lines, timestamp);
+        }
+        lines
     }
 
     fn display_hyperlink_lines(&self, _width: u16) -> Vec<HyperlinkLine> {
-        self.lines.clone()
+        let mut lines = self.lines.clone();
+        if let Some(timestamp) = &self.timestamp {
+            crate::terminal_hyperlinks::append_timestamp_to_hyperlink_lines(&mut lines, timestamp);
+        }
+        lines
     }
 
     fn transcript_hyperlink_lines(&self, width: u16) -> Vec<HyperlinkLine> {
@@ -150,7 +181,11 @@ impl HistoryCell for WebHyperlinkHistoryCell {
     }
 
     fn raw_lines(&self) -> Vec<Line<'static>> {
-        plain_lines(self.lines.iter().map(|line| line.line.clone()))
+        let mut lines = plain_lines(self.lines.iter().map(|line| line.line.clone()));
+        if let Some(timestamp) = &self.timestamp {
+            crate::terminal_hyperlinks::append_timestamp_to_lines(&mut lines, timestamp);
+        }
+        lines
     }
 }
 #[derive(Debug)]
