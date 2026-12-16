@@ -772,6 +772,29 @@ impl ChatComposer {
     ///
     /// This enables reuse in contexts like request-user-input where we want
     /// the same visuals and editing behavior without slash commands or popups.
+    pub(crate) fn command_reference_items(&self) -> Vec<(String, String)> {
+        self.slash_input()
+            .command_popup("/", false, &Default::default())
+            .command_reference_items()
+    }
+
+    pub fn new(
+        has_input_focus: bool,
+        app_event_tx: AppEventSender,
+        enhanced_keys_supported: bool,
+        placeholder_text: String,
+        disable_paste_burst: bool,
+    ) -> Self {
+        Self::new_with_config(
+            has_input_focus,
+            app_event_tx,
+            enhanced_keys_supported,
+            placeholder_text,
+            disable_paste_burst,
+            ChatComposerConfig::default(),
+        )
+    }
+
     pub(crate) fn new_with_config(
         has_input_focus: bool,
         app_event_tx: AppEventSender,

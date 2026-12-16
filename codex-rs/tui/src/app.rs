@@ -1106,8 +1106,6 @@ if !self.is_panel_focused(crate::app::panel_layout::PanelId::AgentCommandCenter)
             self.retry_reconnect();
             return Ok(AppRunControl::Continue);
         }
-            return Ok(AppRunControl::Continue);
-        }
         if self.workspace_center_owns_input() {
             match &event {
                 TuiEvent::Key(key) => {
@@ -1462,17 +1460,7 @@ if let TuiEvent::Mouse(mouse) = &event
                 tui.frame_requester().schedule_frame();
             }
         }
-        let voice_toggle = |app: &Self, key: KeyEvent| {
-            key.kind == KeyEventKind::Press
-                && app
-                    .active_keymap_contexts()
-                    .contains_action(crate::keymap::KeymapActionId {
-                        context: crate::keymap::KeymapContext::Chat,
-                        action: "toggle_voice",
-                    })
-                && app.keymap.chat.toggle_voice.is_pressed(key)
-        };
-                if !self.is_panel_focused(crate::app::panel_layout::PanelId::AgentCommandCenter) {
+        if !self.is_panel_focused(crate::app::panel_layout::PanelId::AgentCommandCenter) {
             self.cancel_primed_browsing_for_event(&event);
         }
         // Route against the last presented frame, before transcript input can redraw it.

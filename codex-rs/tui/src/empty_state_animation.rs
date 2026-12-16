@@ -294,7 +294,7 @@ impl EmptyStateAnimation {
             MouseEventKind::Down(MouseButton::Left) if inside => {
                 self.start_fresh();
                 self.spin_elapsed =
-                    Duration::from_secs_f64(sequence::SETTLED_BLOSSOM * sequence::LOOP_SECONDS);
+                    Duration::from_secs_f64(sequence::SPIN_DURATION.as_secs_f64());
                 self.opacity = sequence::STATIC_OPACITY;
                 self.static_mark = Some(true);
                 self.replaying = true;

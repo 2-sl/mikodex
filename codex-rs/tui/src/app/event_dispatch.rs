@@ -1279,7 +1279,7 @@ impl App {
             }
             AppEvent::ParkSideCompanion { pair, thread_id, stream, display } => {
                 if self.threads.side_threads.contains_key(&pair)
-                    || self.threads.sidebars.get(&self.primary_thread_id)
+                    || self.threads.sidebars.get(&self.root_thread_id())
                         .is_some_and(|pane| pane.agents.detail == Some(pair))
                     || self.conversation_panel_contains_thread(pair)
                 {

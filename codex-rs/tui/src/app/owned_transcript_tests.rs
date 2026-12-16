@@ -2960,7 +2960,7 @@ async fn mikodex_inactive_session_panel_keeps_parked_draft_and_transcript() -> R
     let mut parked_widget = crate::chatwidget::ChatWidget::new_with_app_event(init);
     parked_widget.restore_user_message_to_composer("parked draft".into());
     let key = app.thread_view_key(session_id);
-    app.insert_attached_widget(key, parked_widget);
+    app.insert_attached_widget(key, parked_widget, None);
     app.view_for_thread_mut(session_id)
         .expect("parked session view")
         .transcript_cells = vec![Arc::new(crate::history_cell::AgentMarkdownCell::new(

@@ -545,7 +545,7 @@ impl App {
                         .as_ref()
                         .and_then(AgentsOverviewView::selected_thread_id)
                 })
-                .or(self.primary_thread_id);
+                .or(self.root_thread_id());
             let mut view = self.agents_overview_view(threads, selected_thread_id);
             self.agents_overview.visible_thread_ids = view.thread_ids();
             view.set_docked_focus(false);
@@ -563,7 +563,7 @@ impl App {
             .flatten()
             .cloned()
             .collect();
-        let view = self.agents_overview_view(threads, self.primary_thread_id);
+        let view = self.agents_overview_view(threads, self.root_thread_id());
         self.agents_overview.visible_thread_ids = view.thread_ids();
         self.agents_overview.sidebar_view = Some(view);
     }
@@ -815,8 +815,20 @@ impl App {
             .overview
             .removed_threads
             .retain(|thread_id| self.backend_registry.owner(*thread_id) != Some(backend_id));
-        self.threads.overview.archived_threads
+        self.threads
+            .overview
+            .archived_threads
             .retain(|id| self.backend_registry.owner(*id) != Some(backend_id));
+        if selected == backend_id {
+            // A notification gap invalidates both the archive markers and any buffered pages.
+            self.threads.overview.search_matches.clear();
+            self.threads.overview.archived_pins.clear();
+            overview
+                .view_state
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .restart_history_search();
+        }
         overview
             .view_state
             .lock()
@@ -1123,18 +1135,57 @@ impl App {
             {
                 continue;
             }
-.archived_threads
-            .retain(|id| self.backend_registry.owner(*id) != Some(backend_id));
-        if selected == backend_id {
-            // A notification gap invalidates both the archive markers and any buffered pages.
-            self.threads.overview.search_matches.clear();
-            self.threads.overview.archived_pins.clear();
-            overview
-                .view_state
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .restart_history_search();
-        }
+            let mut flattened = Vec::new();
+            flatten_task_tree(
+                root,
+                &task_children,
+                String::new(),
+                String::new(),
+                &mut Vec::new(),
+                &mut HashSet::new(),
+                &mut flattened,
+            );
+            for flattened_row in flattened {
+                let thread = flattened_row.thread;
+                let Ok(thread_id) = ThreadId::from_string(&thread.id) else {
+                    continue;
+                };
+                if self.threads.overview.hidden_threads.contains(&thread_id) {
+                    continue;
+                }
+                let backend_id = self
+                    .backend_registry
+                    .owner(thread_id)
+                    .or(Some(self.selected_backend_id()));
+                let created_by = lineage
+                    .get(&thread.id)
+                    .map_or(TaskCreationOrigin::Unknown, |metadata| metadata.created_by);
+                rows.push(AgentsOverviewRow {
+                    backend_id,
+                    label_style: backend_id
+                        .map(|owner| self.backend_registry.thread_label_style(owner))
+                        .unwrap_or_default(),
+                    archived: self.threads.overview.archived_threads.contains(&thread_id)
+                        && self.threads.overview.search_matches.contains_key(&thread_id),
+                    search_id: self.threads.overview.search_matches
+                        .contains_key(&thread_id)
+                        .then_some(self.agents_overview.search_id),
+                    unread: self.threads.overview.unread.contains(&thread_id),
+                    details: self.agents_overview_details(thread, &children),
+                    thread: thread.clone(),
+                    thread_id,
+                    group: agents_overview_group(thread, &children),
+                    tree_root_group: root_group,
+                    tree_root_thread_id: root_thread_id,
+                    tree_prefix: flattened_row.prefix,
+                    tree_ancestors: flattened_row.ancestors,
+                    has_task_children: flattened_row.has_children,
+                    created_by,
+                    is_current: self.root_thread_id() == Some(thread_id),
+                    has_voice: voice_session == Some(&thread.session_id),
+                });
+            }
+
         }
 
         let mut view = AgentsOverviewView::new(
@@ -1328,8 +1379,17 @@ impl App {
         let mut provider_resume_checked = false;
         if self.root_thread_id() != Some(root_thread_id) || refresh_archive {
             let previous_displayed_thread_id = self.current_displayed_thread_id();
-.removed_threads
-            .retain(|thread_id| self.backend_registry.owner(*thread_id) != Some(backend_id));
+            if let Some(id) = previous_displayed_thread_id {
+                self.preserve_current_session_transcript(id);
+            }
+            if let Some(id) = previous_displayed_thread_id
+                && let Some(blank) = self.threads.overview.blank_sessions.get_mut(&id)
+                && let Some(channel) = self.threads.thread_event_channels.get(&id)
+                && let Some(session) = channel.store.lock().await.session.as_ref()
+            {
+                blank.session = session.clone();
+            }
+
             let mut previous_thread_ids =
                 Vec::from_iter(self.threads.thread_event_channels.keys().copied());
             previous_thread_ids.extend(

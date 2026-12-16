@@ -4783,7 +4783,7 @@ fn mikodex_fresh_session_lists_existing_indexed_task() -> Result<()> {
                         )
                         .await?;
                     let fresh = server.start_thread(&config).await?.session.thread_id;
-                    app.primary_thread_id = Some(fresh);
+                    app.bind_task_root(fresh);
                     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
                     app.app_event_tx = crate::app_event_sender::AppEventSender::new(tx);
                     app.backend_registry.connect(&server);
@@ -4791,7 +4791,7 @@ fn mikodex_fresh_session_lists_existing_indexed_task() -> Result<()> {
                     app.refresh_agents_overview_threads(&server);
                     finish_overview_refresh(&mut app, &server, &mut rx).await;
                     assert!(app.threads.overview.threads.contains_key(&id));
-                    assert_eq!(app.primary_thread_id, Some(fresh));
+                    assert_eq!(app.root_thread_id(), Some(fresh));
                     server.shutdown().await?;
                     Ok(())
                 })

@@ -16,6 +16,7 @@ pub(super) enum TaskListRow {
     Starting,
     StartingContext,
     Task(usize),
+    Context(usize),
     Gap,
     ShowMore,
     Dot(usize),
@@ -36,7 +37,7 @@ impl TaskListRow {
                 None
             }
             Self::ShowMore => Some(usize::MAX),
-            Self::Archived | Self::Group(_) | Self::Gap => None,
+            Self::Archived | Self::Group(_) | Self::Context(_) | Self::Gap => None,
         }
     }
 }
@@ -258,6 +259,7 @@ impl AgentsOverviewView {
                 | TaskListRow::Starting
                 | TaskListRow::StartingContext
                 | TaskListRow::Archived
+                | TaskListRow::Context(_)
                 | TaskListRow::Gap
                 | TaskListRow::ShowMore => {}
                 TaskListRow::Dot(index) => {
