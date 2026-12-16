@@ -288,7 +288,7 @@ impl Renderable for AgentsOverviewView {
             let mut state = self.state();
             state.list_area = layout.list;
             state.help_area = layout.body;
-            state.help_top
+            state.help_top.filter(|_| self.starting_task.is_none())
         };
         let help = help_top.is_some();
         if let Some(top) = help_top {
@@ -297,7 +297,8 @@ impl Renderable for AgentsOverviewView {
         }
         let mut state = self.state();
         state.row_hits.clear();
-        state.details_scroll_area = if help || layout.details.is_empty() {
+        state.rendered_threads.clear();
+state.details_scroll_area = if help || layout.details.is_empty() {
             Rect::default()
         } else {
             layout.details
@@ -475,16 +476,26 @@ impl Renderable for AgentsOverviewView {
         } else {
             None
         };
+        // New tasks start idle. When the filter excludes them, keep the current
+        // selection and let the footer show progress until the live view takes over.
+        let starting_row = self
+            .starting_task
+            .as_ref()
+            .filter(|_| state.includes_status(AgentsOverviewGroup::Ready));
         drop(state);
-        let opening_visible = !help
+        let status_visible = !help
             && self.render_center_rows(
                 layout.list,
                 buf,
+                starting_row,
                 /*progress_in_footer*/ discovery.is_some(),
             );
-        let progress = opening
-            .filter(|_| can_show_progress && !opening_visible)
-            .map(|task| ("Opening task…", task.started_at))
+        let progress = self
+            .starting_task
+            .as_ref()
+            .map(|task| ("Starting task…", task.started_at))
+            .or_else(|| opening.map(|task| ("Opening task…", task.started_at)))
+            .filter(|_| can_show_progress && !status_visible)
             .or(discovery);
         if let Some((label, started_at)) = progress {
             let glyph = self.dock_loading_glyph(started_at);
@@ -528,7 +539,7 @@ impl Renderable for AgentsOverviewView {
                 &[],
             );
         }
-        if !layout.details.is_empty() {
+        if !layout.details.is_empty() && starting_row.is_none() {
             self.render_details(layout.details, buf);
         }
     }

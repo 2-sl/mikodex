@@ -154,7 +154,7 @@ impl AgentsOverviewView {
     pub(in crate::app) fn visible_indices(&self) -> Vec<usize> {
         let state = self.state();
         let search = state.search.to_lowercase();
-        let (_, status_group) = super::command_center::TASK_FILTERS[state.status_filter];
+let (_, status_group) = super::command_center::TASK_FILTERS[state.status_filter];
         let matches = self
             .rows
             .iter()
@@ -176,7 +176,7 @@ impl AgentsOverviewView {
             .enumerate()
             .filter(|(_, row)| row.tree_ancestors.is_empty())
             .filter_map(|(index, row)| {
-                let has_visible_descendant = self.rows.iter().enumerate().any(|(candidate, child)| {
+let has_visible_descendant = self.rows.iter().enumerate().any(|(candidate, child)| {
                     child.tree_root_thread_id == row.thread_id && matches[candidate]
                 });
                 has_visible_descendant.then_some(index)

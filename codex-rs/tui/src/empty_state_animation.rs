@@ -15,10 +15,8 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 use std::time::Instant;
 
-#[cfg(test)]
 use crossterm::event::MouseButton;
 use crossterm::event::MouseEvent;
-#[cfg(test)]
 use crossterm::event::MouseEventKind;
 use image::RgbaImage;
 use image::imageops::FilterType;
@@ -28,6 +26,7 @@ use ratatui::layout::Rect;
 use ratatui::layout::Size;
 use ratatui::style::Color;
 use ratatui::style::Modifier;
+use ratatui::style::Style;
 use ratatui::widgets::Widget;
 
 use crate::motion::MotionMode;
@@ -81,7 +80,10 @@ pub(crate) struct EmptyStateAnimation {
     background_image_path: Option<PathBuf>,
     background_disabled_path: Option<PathBuf>,
     sprite_frame: Option<SpriteFrame>,
+    painted: Vec<(u16, u8, Style)>,
+    measured_screen: Size,
     stage: Option<Rect>,
+    drafting: bool,
     replaying: bool,
 }
 
@@ -106,6 +108,21 @@ impl EmptyStateAnimation {
 
     pub(crate) fn invalidate_window_size(&mut self) {
         self.logo_renderer = Renderer::default();
+        self.measured_screen = Size::default();
+    }
+
+    pub(crate) fn visible_stage(&self) -> Option<Rect> {
+        self.stage
+    }
+
+    /// Retain the last painted Braille cells for the intro handoff.
+    pub(crate) fn paint_dots(&self, area: Rect, mut paint: impl FnMut(u16, u16, u8, Style)) {
+        if area.width == 0 {
+            return;
+        }
+        for &(index, dots, ink) in &self.painted {
+            paint(area.x + index % area.width, area.y + index / area.width, dots, ink);
+        }
     }
 
     pub(crate) fn start_fresh(&mut self) {
@@ -266,9 +283,25 @@ impl EmptyStateAnimation {
         was_replaying
     }
 
-    /// Leave mouse input to the composer; the sprite animates continuously on its own.
-    pub(crate) fn handle_mouse(&mut self, _mouse: MouseEvent) -> bool {
-        false
+    /// Replay only on the drawn animation; unrelated gestures keep their normal owner.
+    pub(crate) fn handle_mouse(&mut self, mouse: MouseEvent) -> bool {
+        let inside = self
+            .stage
+            .is_some_and(|stage| stage.contains(Position::new(mouse.column, mouse.row)))
+            && !self.drafting
+            && mouse.modifiers.is_empty();
+        match mouse.kind {
+            MouseEventKind::Down(MouseButton::Left) if inside => {
+                self.start_fresh();
+                self.spin_elapsed =
+                    Duration::from_secs_f64(sequence::SETTLED_BLOSSOM * sequence::LOOP_SECONDS);
+                self.opacity = sequence::STATIC_OPACITY;
+                self.static_mark = Some(true);
+                self.replaying = true;
+                true
+            }
+            _ => false,
+        }
     }
 
     /// Stop visible time at the last painted frame, including when no hidden frame was drawn.
@@ -356,6 +389,7 @@ impl EmptyStateAnimation {
                 /*only_blank_cells*/ false,
             );
         }
+        self.capture_painted(area, buffer);
         Some(FRAME_INTERVAL)
     }
 
@@ -366,7 +400,7 @@ impl EmptyStateAnimation {
         available: Rect,
         buffer: &mut Buffer,
         composer: Option<ComposerState>,
-        _motion: MotionMode,
+        motion: MotionMode,
     ) -> Option<Duration> {
         const STAGE_ROWS: u16 = 63;
         const MIN_STAGE_ROWS: u16 = 14;
@@ -379,7 +413,9 @@ impl EmptyStateAnimation {
             .min(MAX_COLUMNS)
             .min(height_limited_width);
         let height = width * STAGE_ROWS / MAX_COLUMNS;
-        if composer != Some(ComposerState::Empty)
+        if motion == MotionMode::Reduced
+            || composer.is_none()
+            || (composer == Some(ComposerState::Draft) && !self.replaying)
             || height < MIN_STAGE_ROWS
             || height > screen.height
         {
@@ -397,9 +433,22 @@ impl EmptyStateAnimation {
             return None;
         }
         self.stage = Some(stage);
+        self.drafting = composer == Some(ComposerState::Draft);
         if stage.intersection(buffer.area) == stage {
             // Clear the reserved animation stage before painting so moving frames leave no trail.
             ratatui::widgets::Clear.render(stage, buffer);
+        }
+        if self.replaying {
+            if let Some(delay) = self.render_in(stage, buffer, Presentation::Animated) {
+                return Some(delay);
+            }
+            self.replaying = false;
+            if self.drafting {
+                return None;
+            }
+        }
+        if self.drafting {
+            return None;
         }
         self.render_in(stage, buffer, Presentation::Animated)
     }
@@ -461,6 +510,23 @@ impl EmptyStateAnimation {
         Some(FRAME_INTERVAL)
     }
 
+    fn capture_painted(&mut self, area: Rect, buffer: &Buffer) {
+        self.painted.clear();
+        for y in area.y..area.bottom() {
+            for x in area.x..area.right() {
+                let cell = &buffer[(x, y)];
+                let Some(glyph) = cell.symbol().chars().next() else {
+                    continue;
+                };
+                let code = u32::from(glyph);
+                if (0x2800..=0x28ff).contains(&code) {
+                    let index = (y - area.y) * area.width + (x - area.x);
+                    self.painted.push((index, (code - 0x2800) as u8, cell.style()));
+                }
+            }
+        }
+    }
+
     fn paint_frame(&mut self, area: Rect, buffer: &mut Buffer, bob_seconds: f64, opacity: f32) {
         self.paint_frame_with_options(
             area,
@@ -499,6 +565,10 @@ impl EmptyStateAnimation {
         let background = default_background.unwrap_or((15, 20, 37));
         let foreground = terminal_palette::default_fg().unwrap_or((210, 221, 235));
         let lighting = Lighting::terminal(foreground, background);
+        if !cfg!(test) && self.measured_screen != buffer.area.as_size() {
+            self.logo_renderer.window_size = crossterm::terminal::window_size().ok();
+            self.measured_screen = buffer.area.as_size();
+        }
         let cells = self
             .logo_renderer
             .frame(area.width, area.height, phase, &lighting);

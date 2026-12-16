@@ -44,7 +44,7 @@ pub(crate) fn with_border_with_inner_width(
 pub(crate) fn codex_title(version: &str) -> Vec<Span<'static>> {
     vec![
         ">_ ".fg(accent_color()),
-        "OpenAI Mikodex".bold(),
+        "OpenAI Codex".bold(),
         format!(" (v{version})").dim(),
     ]
 }
@@ -213,42 +213,7 @@ pub(crate) fn new_session_info(
     ));
     let mut parts: Vec<Box<dyn HistoryCell>> = vec![Box::new(header)];
 
-    if is_first_event && local_settings.tui.show_tooltips {
-        // Help lines below the header (new copy and list)
-        let help_lines: Vec<Line<'static>> = vec![
-            "  To get started, describe a task or try one of these commands:"
-                .dim()
-                .into(),
-            Line::from(""),
-            Line::from(vec![
-                "  ".into(),
-                "/init".into(),
-                " - create an AGENTS.md file with instructions for Mikodex".dim(),
-            ]),
-            Line::from(vec![
-                "  ".into(),
-                "/status".into(),
-                " - show current session configuration".dim(),
-            ]),
-            Line::from(vec![
-                "  ".into(),
-                "/permissions".into(),
-                " - choose what Mikodex is allowed to do".dim(),
-            ]),
-            Line::from(vec![
-                "  ".into(),
-                "/model".into(),
-                " - choose what model and reasoning effort to use".dim(),
-            ]),
-            Line::from(vec![
-                "  ".into(),
-                "/review".into(),
-                " - review any changes and find issues".dim(),
-            ]),
-        ];
-
-        parts.push(Box::new(PlainHistoryCell { lines: help_lines }));
-    } else if !is_first_event {
+    if !is_first_event {
         if local_settings.tui.show_tooltips
             && let Some(tooltips) = tooltip_override
                 .or_else(|| tooltips::get_tooltip(auth_plan, &local_settings.tui.keymap))
@@ -267,6 +232,41 @@ pub(crate) fn new_session_info(
     }
 
     SessionInfoCell(CompositeHistoryCell { parts })
+}
+
+/// Live guidance for the first session. Keep it out of terminal scrollback.
+pub(crate) fn getting_started() -> PlainHistoryCell {
+    PlainHistoryCell::new(vec![
+        "  To get started, describe a task or try one of these commands:"
+            .dim()
+            .into(),
+        Line::from(""),
+        Line::from(vec![
+            "  ".into(),
+            "/init".into(),
+            " - create an AGENTS.md file with instructions for Mikodex".dim(),
+        ]),
+        Line::from(vec![
+            "  ".into(),
+            "/status".into(),
+            " - show current session configuration".dim(),
+        ]),
+        Line::from(vec![
+            "  ".into(),
+            "/permissions".into(),
+            " - choose what Mikodex is allowed to do".dim(),
+        ]),
+        Line::from(vec![
+            "  ".into(),
+            "/model".into(),
+            " - choose what model and reasoning effort to use".dim(),
+        ]),
+        Line::from(vec![
+            "  ".into(),
+            "/review".into(),
+            " - review any changes and find issues".dim(),
+        ]),
+    ])
 }
 
 pub(crate) fn is_yolo_mode(config: &Config) -> bool {
@@ -406,7 +406,7 @@ impl HistoryCell for SessionHeaderHistoryCell {
 
     fn raw_lines(&self) -> Vec<Line<'static>> {
         let mut lines = vec![
-            Line::from(format!("OpenAI Mikodex (v{})", self.version)),
+            Line::from(format!("OpenAI Codex (v{})", self.version)),
             Line::from(format!(
                 "model: {}{}",
                 self.model,
