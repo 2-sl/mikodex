@@ -1134,6 +1134,30 @@ async fn overview_vim_l_respects_list_and_vim_remaps() {
 }
 
 #[tokio::test]
+async fn mikodex_agents_overview_new_task_accepts_hangul_jamo() {
+    let mut app = make_test_app().await;
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    app.app_event_tx = AppEventSender::new(tx);
+    let thread_id = ThreadId::new();
+    let mut view = app.agents_overview_view(
+        vec![overview_thread(
+            thread_id,
+            None,
+            "Korean keyboard task",
+            ThreadStatus::Idle,
+        )],
+        Some(thread_id),
+    );
+
+    view.handle_key_event(KeyCode::Char('ㅜ').into());
+
+    assert!(matches!(
+        rx.try_recv(),
+        Ok(AppEvent::NewAgentsOverviewSession { .. })
+    ));
+}
+
+#[tokio::test]
 async fn mikodex_acc_ctrl_enter_opens_selected_session_in_panel() {
     let mut app = make_test_app().await;
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
