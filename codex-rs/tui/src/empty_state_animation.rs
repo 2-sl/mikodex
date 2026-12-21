@@ -31,6 +31,7 @@ use ratatui::widgets::Widget;
 
 use crate::motion::MotionMode;
 use crate::terminal_palette;
+pub(crate) use geometry::blossom_coverage;
 use lighting::Lighting;
 pub(crate) use policy::Presentation;
 pub(crate) use policy::is_startup_cell;

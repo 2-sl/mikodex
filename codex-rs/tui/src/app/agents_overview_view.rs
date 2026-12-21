@@ -16,7 +16,7 @@ use super::agents_overview::AGENTS_OVERVIEW_VIEW_ID;
 use super::agents_overview_details::AgentsOverviewDetails;
 use super::agents_overview_discovery::HistorySearch;
 use super::agents_overview_discovery::HistorySort;
-use super::agents_overview_discovery::supports_shared_pinning;
+use super::agents_overview_pins::PinTarget;
 use crate::app_event::AgentsOverviewAction;
 use crate::app_event::AppEvent;
 use crate::app_event_sender::AppEventSender;
@@ -118,6 +118,7 @@ fn is_subagent(thread: &Thread) -> bool {
 #[derive(Clone)]
 pub(super) struct AgentsOverviewRow {
     pub(super) backend_id: Option<crate::backend_id::BackendId>,
+    pub(super) pin_target: Option<PinTarget>,
     pub(super) label_style: ThreadLabelStyle,
     pub(super) search_id: Option<uuid::Uuid>,
     pub(super) archived: bool,
@@ -308,8 +309,10 @@ impl AgentsOverviewViewState {
             })
     }
 
-    fn task_actions_blocked(&self) -> bool {
-        self.connection_notice.is_some() || self.creating_worktree || self.removal.is_some()
+    fn task_actions_blocked(&self, needs_foreground: bool) -> bool {
+        self.creating_worktree
+            || self.removal.is_some()
+            || (needs_foreground && self.connection_notice.is_some())
     }
 
     pub(super) fn editing_metadata(&self) -> bool {
@@ -333,7 +336,8 @@ pub(super) struct AgentsOverviewView {
     /// Some when shown beside the conversation. The value records keyboard focus.
     pub(super) dock_focused: Option<bool>,
     pub(super) hint_focus: crate::footer_hint::HintFocus,
-    pub(super) hosted_in_dock: bool,
+    /// Stable across row refreshes, fresh each time the dock opens.
+    pub(super) dock_id: Option<uuid::Uuid>,
     dot_rows: Vec<(usize, command_center::DotRow)>,
     pub(super) dot_notice: Option<&'static str>,
     use_theme_colors: bool,
@@ -341,8 +345,7 @@ pub(super) struct AgentsOverviewView {
     pub(super) rows: Vec<AgentsOverviewRow>,
     project_groups: Vec<AgentsOverviewProjectGroup>,
     directory_group_keys: Vec<PathBuf>,
-    pub(super) pinned_thread_ranks: Option<HashMap<ThreadId, usize>>,
-    pub(super) pin_action_supported: bool,
+    pub(super) pinned_thread_ranks: HashMap<ThreadId, usize>,
     pub(super) pin_action_pending: bool,
     pub(super) can_return_to_chat: bool,
     selected: usize,
@@ -415,15 +418,14 @@ impl AgentsOverviewView {
             starting_task: None,
             dock_focused: None,
             hint_focus: crate::footer_hint::HintFocus::Active,
-            hosted_in_dock: false,
+            dock_id: None,
             editor_keymap: keymap.clone(),
             use_theme_colors,
             docked_focus: true,
             rows,
             project_groups,
             directory_group_keys,
-            pinned_thread_ranks: None,
-            pin_action_supported: true,
+            pinned_thread_ranks: HashMap::new(),
             dot_rows: Vec::new(),
             dot_notice: None,
             pin_action_pending: false,
@@ -458,6 +460,12 @@ impl AgentsOverviewView {
                 bindings.insert(0, binding);
                 view.center_shortcut_keys.push(binding);
             }
+        }
+        if view.state().vim_enabled {
+            view.keymap = view
+                .keymap
+                .with_vim_navigation(&keymap.vim_normal, &view.center_shortcut_keys);
+            view.center_shortcut_keys.extend(&view.keymap.move_right);
         }
         if selected_thread_id.is_none() && view.state().show_more_selected {
             view.selected = usize::MAX;
@@ -610,14 +618,12 @@ impl AgentsOverviewView {
         self.selected_row().filter(|row| !row.archived)
     }
 
-    fn can_toggle_selected_pin(&self) -> bool {
-        !self.pin_action_pending
-            && self.pin_action_supported
-            && self.pinned_thread_ranks.is_some()
-            && self.selected_active_row().is_some_and(|row| {
-                row.thread_id == row.tree_root_thread_id
-                    && supports_shared_pinning(&row.thread.source)
-            })
+    fn selected_pin_target(&self) -> Option<PinTarget> {
+        let row = self.selected_active_row()?;
+        (row.thread_id == row.tree_root_thread_id)
+            .then_some(row.pin_target)
+            .flatten()
+            .filter(|_| !self.pin_action_pending)
     }
 
     fn expand_selected_tree(&mut self) -> bool {
@@ -639,7 +645,6 @@ impl AgentsOverviewView {
         }
         self.state().collapsed_task_threads.insert(row.thread_id)
     }
-
 
     fn move_selection(&mut self, forward: bool) {
         if self.state().rename_target.is_some() {
@@ -1004,7 +1009,16 @@ impl BottomPaneView for AgentsOverviewView {
     }
 
     fn handle_key_event(&mut self, key: KeyEvent) {
-        self.handle_task_key(key, || {});
+        let sender = self.app_event_tx.clone();
+        self.handle_task_key(
+            key,
+            || {
+                sender.send(AppEvent::GuardAgentsTaskKey(
+                    crate::key_hint::KeyBinding::from_event(key),
+                ));
+            },
+            || {},
+        );
     }
 }
 
@@ -1024,7 +1038,12 @@ impl AgentsOverviewView {
         true
     }
 
-    pub(super) fn handle_task_key(&mut self, mut key: KeyEvent, on_reveal: impl FnOnce()) {
+    pub(super) fn handle_task_key(
+        &mut self,
+        mut key: KeyEvent,
+        guard_key: impl FnOnce(),
+        on_reveal: impl FnOnce(),
+    ) {
         // Terminals encode Shift-Tab as either BackTab or Tab with the shift modifier.
         if key.code == KeyCode::BackTab {
             key.code = KeyCode::Tab;
@@ -1102,18 +1121,19 @@ impl AgentsOverviewView {
 
         // A task shortcut after wheeling the highlight out of sight first reveals
         // its target. Movement still follows the keyboard selection.
-        let hidden = self.state().selection_offscreen
-            && !self.agents_keymap.resume.is_pressed(key)
+        let row_action = !self.agents_keymap.resume.is_pressed(key)
             && !self.agents_keymap.toggle_grouping.is_pressed(key);
+        let hidden = row_action && self.state().selection_offscreen;
         let list_action = self
             .keymap
             .action_for(key)
             .filter(|_| !hidden || !self.editor_keymap.agents_binding_matches(key));
-        if (hidden || self.state().task_actions_blocked())
+        let toggle_pin = row_action && self.agents_keymap.toggle_pin.is_pressed(key);
+        if (hidden || self.state().task_actions_blocked(!toggle_pin))
             && list_action != Some(ListAction::Cancel)
         {
-            if !self.browse_while_blocked(list_action) && hidden {
-                on_reveal();
+            if !self.browse_while_blocked(list_action) && hidden && self.dock_id.is_some() {
+                guard_key();
             }
             return;
         }
@@ -1136,15 +1156,16 @@ impl AgentsOverviewView {
             }
             return;
         }
-        if self.agents_keymap.toggle_pin.is_pressed(key) {
-            if self.can_toggle_selected_pin()
-                && let (Some(ranks), Some(row)) = (&self.pinned_thread_ranks, self.selected_row())
-            {
-                let thread_id = row.thread_id;
-                let pinned = !ranks.contains_key(&thread_id);
+        if toggle_pin {
+            if let Some(target) = self.selected_pin_target() {
+                let thread_id = self.rows[self.selected].thread_id;
+                let pinned = !self.is_pinned(self.selected);
                 self.pin_action_pending = true;
-                self.app_event_tx
-                    .send(AppEvent::ToggleAgentsOverviewPin { thread_id, pinned });
+                self.app_event_tx.send(AppEvent::ToggleAgentsOverviewPin {
+                    thread_id,
+                    pinned,
+                    target,
+                });
             }
             return;
         }
@@ -1204,6 +1225,9 @@ impl AgentsOverviewView {
             }
         }
         if self.agents_keymap.hide.is_pressed(key) {
+            if key.kind == crossterm::event::KeyEventKind::Repeat && self.state().vim_enabled {
+                return;
+            }
             if let Some(row) = self.selected_active_row() {
                 let thread_id = row.thread_id;
                 self.app_event_tx
@@ -1247,7 +1271,15 @@ impl AgentsOverviewView {
                     if !self.state().editing_metadata() && self.expand_selected_tree() => {}
                 ListAction::MoveLeft
                     if !self.state().editing_metadata() && self.collapse_selected_tree() => {}
-                ListAction::MoveRight if !self.state().editing_metadata() => self.activate(),
+                ListAction::MoveRight if !self.state().editing_metadata() => {
+                    if self.editor_keymap.list.action_for(key).is_none()
+                        && (self.selected_row().is_some() || self.dot_row(self.selected).is_some())
+                    {
+                        guard_key();
+                    }
+                    self.activate();
+                }
+
                 ListAction::MoveLeft | ListAction::MoveRight => {}
             }
         } else if key.code == KeyCode::Backspace {

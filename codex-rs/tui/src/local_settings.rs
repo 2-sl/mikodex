@@ -56,6 +56,18 @@ impl LocalSettings {
             .and_then(|tui| tui.get("sidebar"))
             .and_then(|sidebar| sidebar.clone().try_into().ok())
             .unwrap_or_default();
+        let close_command_center_on_chat_switch = user_config
+            .as_ref()
+            .and_then(|config| config.get("tui"))
+            .and_then(|tui| tui.get("close_command_center_on_chat_switch"))
+            .and_then(toml::Value::as_bool)
+            .unwrap_or_default();
+        let recap_2026_seen = user_config
+            .as_ref()
+            .and_then(|config| config.get("tui"))
+            .and_then(|tui| tui.get("recap_2026_seen"))
+            .and_then(toml::Value::as_bool)
+            .unwrap_or_default();
         let mut settings = Self {
             audio: Ok(Default::default()),
             transcript_mode: TranscriptMode::resolve(
@@ -75,6 +87,8 @@ impl LocalSettings {
                 show_tooltips: config.show_tooltips,
                 show_server_version_notice: config.tui_show_server_version_notice,
                 auto_recap: config.tui_auto_recap,
+                close_command_center_on_chat_switch,
+                recap_2026_seen,
                 disable_paste_burst: Some(config.disable_paste_burst),
                 vim_mode_default: config.tui_vim_mode_default,
                 question_esc_back: config.tui_question_esc_back,
@@ -130,6 +144,7 @@ impl LocalSettings {
     pub(crate) fn from_bootstrap(
         bootstrap: &ConfigTomlLoadResult,
         codex_home: AbsolutePathBuf,
+        system_motion: crate::motion::MotionMode,
     ) -> Result<Self, toml::de::Error> {
         let config = &bootstrap.config_toml;
         let mut tui = match &config.tui {
@@ -162,7 +177,7 @@ impl LocalSettings {
         };
         settings.apply_host_preferences(
             &bootstrap.config_layer_stack,
-            crate::system_motion::mode(),
+            system_motion,
             crate::screen_reader::animation_default(),
         );
         Ok(settings)
@@ -180,7 +195,8 @@ impl LocalSettings {
             )?,
             config_layer_stack: layers.clone(),
         };
-        Self::from_bootstrap(&bootstrap, codex_home.clone()).map_err(std::io::Error::other)
+        Self::from_bootstrap(&bootstrap, codex_home.clone(), crate::system_motion::mode())
+            .map_err(std::io::Error::other)
     }
 
     fn apply_host_preferences(

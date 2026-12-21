@@ -146,15 +146,14 @@ pub(super) fn model_name(thread: &Thread) -> &str {
 
 impl AgentsOverviewView {
     pub(super) fn is_pinned(&self, index: usize) -> bool {
-        self.pinned_thread_ranks.as_ref().is_some_and(|ranks| {
-            ranks.contains_key(&self.rows[index].tree_root_thread_id)
-        })
+        self.pinned_thread_ranks
+            .contains_key(&self.rows[index].tree_root_thread_id)
     }
 
     pub(in crate::app) fn visible_indices(&self) -> Vec<usize> {
         let state = self.state();
         let search = state.search.to_lowercase();
-let (_, status_group) = super::command_center::TASK_FILTERS[state.status_filter];
+        let (_, status_group) = super::command_center::TASK_FILTERS[state.status_filter];
         let matches = self
             .rows
             .iter()
@@ -176,17 +175,21 @@ let (_, status_group) = super::command_center::TASK_FILTERS[state.status_filter]
             .enumerate()
             .filter(|(_, row)| row.tree_ancestors.is_empty())
             .filter_map(|(index, row)| {
-let has_visible_descendant = self.rows.iter().enumerate().any(|(candidate, child)| {
-                    child.tree_root_thread_id == row.thread_id && matches[candidate]
-                });
+                let has_visible_descendant =
+                    self.rows.iter().enumerate().any(|(candidate, child)| {
+                        child.tree_root_thread_id == row.thread_id && matches[candidate]
+                    });
                 has_visible_descendant.then_some(index)
             })
             .collect::<Vec<_>>();
         let (mut pinned, mut visible): (Vec<_>, Vec<_>) =
             roots.drain(..).partition(|index| self.is_pinned(*index));
-        if let Some(ranks) = &self.pinned_thread_ranks {
-            pinned.sort_by_key(|index| ranks.get(&self.rows[*index].thread_id).copied());
-        }
+        pinned.sort_by_key(|index| {
+            self.pinned_thread_ranks
+                .get(&self.rows[*index].tree_root_thread_id)
+                .copied()
+        });
+
         let sort = if state.searching {
             state.effective_search_sort()
         } else {
@@ -208,7 +211,11 @@ let has_visible_descendant = self.rows.iter().enumerate().any(|(candidate, child
                 // grouping and the Mikodex task status group.
                 pinned.sort_by_key(|&index| {
                     let row = &self.rows[index];
-                    (row.archived, row.archived && !self.is_pinned(index), row.tree_root_group)
+                    (
+                        row.archived,
+                        row.archived && !self.is_pinned(index),
+                        row.tree_root_group,
+                    )
                 });
                 visible = pinned;
                 pinned = Vec::new();
@@ -228,8 +235,10 @@ let has_visible_descendant = self.rows.iter().enumerate().any(|(candidate, child
         for (index, row) in self.rows.iter().enumerate() {
             if matches[index] {
                 for ancestor in &row.tree_ancestors {
-                    if let Some(parent_index) =
-                        self.rows.iter().position(|candidate| candidate.thread_id == *ancestor)
+                    if let Some(parent_index) = self
+                        .rows
+                        .iter()
+                        .position(|candidate| candidate.thread_id == *ancestor)
                     {
                         context.insert(parent_index);
                     }
@@ -244,7 +253,9 @@ let has_visible_descendant = self.rows.iter().enumerate().any(|(candidate, child
                 continue;
             }
             for (index, row) in self.rows.iter().enumerate() {
-                if row.tree_root_thread_id == root_id && (matches[index] || context.contains(&index)) {
+                if row.tree_root_thread_id == root_id
+                    && (matches[index] || context.contains(&index))
+                {
                     result.push(index);
                 }
             }
