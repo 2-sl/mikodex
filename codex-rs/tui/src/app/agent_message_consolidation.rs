@@ -104,7 +104,21 @@ impl ThreadView {
             }
         }
 
-        self.replace_agent_message(output, range, fragments, source, scrollback_reflow)
+        let timestamp_requires_scrollback_refresh =
+            output.native_width.is_some() && source.timestamp_text().is_some();
+        let reflow =
+            self.replace_agent_message(output, range, fragments, source, scrollback_reflow);
+        if timestamp_requires_scrollback_refresh && output.print.is_none() {
+            match reflow {
+                Some(ConsolidationScrollbackReflow::Preserve)
+                | Some(ConsolidationScrollbackReflow::IfResizeReflowRan) => {
+                    Some(ConsolidationScrollbackReflow::Required)
+                }
+                other => other,
+            }
+        } else {
+            reflow
+        }
     }
 
     pub(super) fn group_stream_fragments<Fragment: 'static>(

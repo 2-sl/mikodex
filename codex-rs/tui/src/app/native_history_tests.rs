@@ -46,6 +46,45 @@ async fn quota_warnings_are_emitted_once_and_survive_native_replay() -> Result<(
 }
 
 #[tokio::test]
+async fn mikodex_streamed_assistant_timestamp_reaches_scrollback_without_resize() -> Result<()> {
+    let (mut app, _events, _ops) = crate::app::tests::make_test_app_with_channels().await;
+    app.local_settings.tui.terminal_resize_reflow_max_rows = Some(20);
+    let mut tui = crate::tui::test_support::make_test_tui()?;
+    let cwd = app.config.cwd.clone();
+
+    app.insert_history_cell(
+        &mut tui,
+        Box::new(history_cell::AgentMessageCell::new(
+            vec![Line::from("Assistant answer")],
+            /*is_first_line*/ true,
+        )),
+    );
+    tui.clear_pending_history_lines();
+
+    let source = history_cell::AgentMarkdownCell::new("Assistant answer".into(), &cwd)
+        .with_timestamp_text_if_missing(Some("9:52 AM".into()));
+    app.handle_consolidate_agent_message(
+        &mut tui,
+        source,
+        /*emitted_cells*/ 1,
+        crate::app_event::ConsolidationScrollbackReflow::IfResizeReflowRan,
+        /*deferred_history_cell*/ None,
+    )?;
+
+    let rendered = tui
+        .pending_history_lines_for_test()
+        .iter()
+        .map(|line| line.line.to_string())
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(
+        rendered.contains("Assistant answer • 9:52 AM"),
+        "{rendered:?}"
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn settled_tool_precedes_queued_output_and_is_not_emitted_twice() -> Result<()> {
     let mut app = crate::app::test_support::make_test_app().await;
     let mut tui = crate::tui::test_support::make_test_tui()?;
