@@ -2699,3 +2699,47 @@ async fn chord_cancellation_reaches_docked_rename() {
     }
     assert!(screen(view, /*width*/ 88, /*height*/ 16).contains("Rename › two three"));
 }
+
+#[tokio::test]
+async fn mikodex_task_row_pointer_selection_does_not_open_the_task() {
+    let (app, mut events, _operations) = make_test_app_with_channels().await;
+    let [alpha, bravo] = [1, 2].map(ThreadId::from_u128);
+    let threads = vec![
+        overview_thread(
+            alpha,
+            /*parent_thread_id*/ None,
+            "Alpha",
+            ThreadStatus::Idle,
+        ),
+        overview_thread(
+            bravo,
+            /*parent_thread_id*/ None,
+            "Bravo",
+            ThreadStatus::Idle,
+        ),
+    ];
+    let mut view = app.agents_overview_view(threads, Some(alpha));
+    view.dock_focused = Some(true);
+    let area = Rect::new(
+        /*x*/ 8, /*y*/ 4, /*width*/ 48, /*height*/ 18,
+    );
+    let mut buffer = ratatui::buffer::Buffer::empty(area);
+    view.render(area, &mut buffer);
+
+    let mut selected = false;
+    for row in area.y..area.bottom() {
+        for column in area.x..area.right() {
+            if view.select_row_at(ratatui::layout::Position::new(column, row))
+                && view.rows[view.selected_index().unwrap()].thread_id == bravo
+            {
+                selected = true;
+                break;
+            }
+        }
+        if selected {
+            break;
+        }
+    }
+    assert!(selected, "clicking Bravo's rendered row should select it");
+    assert!(events.try_recv().is_err());
+}

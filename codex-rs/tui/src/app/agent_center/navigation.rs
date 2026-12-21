@@ -345,6 +345,41 @@ impl AgentsOverviewView {
         self.reconcile_command_center_selection();
     }
 
+    /// Select a task row under the pointer without opening its conversation.
+    pub(in crate::app) fn select_row_at(&mut self, point: Position) -> bool {
+        let state = self.state();
+        if state.rename_target.is_some()
+            || state.help_top.is_some()
+            || state.removal.is_some()
+            || state.creating_worktree
+        {
+            return false;
+        }
+        let target = state
+            .row_hits
+            .iter()
+            .find_map(|(target, rect)| rect.contains(point).then_some(*target));
+        let show_more_selected = state.show_more_selected;
+        drop(state);
+        let index = match target {
+            Some(RowTarget::Thread(id)) => self
+                .visible_indices()
+                .into_iter()
+                .find(|&index| self.rows[index].thread_id == id),
+            Some(RowTarget::Dot(index)) => {
+                self.selectable_indices().contains(&index).then_some(index)
+            }
+            Some(RowTarget::ShowMore) | None => None,
+        };
+        let Some(index) = index else {
+            return false;
+        };
+        let changed = self.selected != index || show_more_selected;
+        self.selected = index;
+        self.state().show_more_selected = false;
+        changed
+    }
+
     pub(in crate::app) fn click_row(&mut self, point: Position) {
         let state = self.state();
         if state.rename_target.is_some()

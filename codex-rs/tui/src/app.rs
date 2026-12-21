@@ -1423,10 +1423,20 @@ impl App {
             if dock
                 .area(panel_layout::PanelId::AgentCommandCenter)
                 .contains(position)
-                && !self.is_panel_focused(crate::app::panel_layout::PanelId::AgentCommandCenter)
             {
-                self.focus_panel(crate::app::panel_layout::PanelId::AgentCommandCenter);
-                tui.frame_requester().schedule_frame();
+                let already_focused =
+                    self.is_panel_focused(crate::app::panel_layout::PanelId::AgentCommandCenter);
+                if !already_focused {
+                    self.focus_panel(crate::app::panel_layout::PanelId::AgentCommandCenter);
+                }
+                let selection_changed = self
+                    .agents_overview
+                    .sidebar_view
+                    .as_mut()
+                    .is_some_and(|view| view.select_row_at(position));
+                if !already_focused || selection_changed {
+                    tui.frame_requester().schedule_frame();
+                }
                 return Ok(AppRunControl::Continue);
             }
             if (dock.conversation_area().contains(position)

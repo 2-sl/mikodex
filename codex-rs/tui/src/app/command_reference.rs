@@ -17,20 +17,49 @@ fn content_area(area: Rect) -> Rect {
     )
 }
 
+fn is_mikodex_command(command: &str) -> bool {
+    matches!(
+        command,
+        "background" | "layout" | "render" | "sidebar" | "task"
+    )
+}
+
+fn command_entry(command: &str, description: &str, width: u16) -> Vec<Line<'static>> {
+    let mut lines = vec![Line::from(format!("/{command}").cyan().bold())];
+    if !description.is_empty() && width > 2 {
+        lines.extend(crate::wrapping::word_wrap_lines(
+            [Line::from(format!("  {description}").dim())],
+            usize::from(width),
+        ));
+    }
+    lines
+}
+
 fn entries(items: &[(String, String)], width: u16) -> Vec<Vec<Line<'static>>> {
-    items
-        .iter()
-        .map(|(command, description)| {
-            let mut lines = vec![Line::from(format!("/{command}").cyan().bold())];
-            if !description.is_empty() && width > 2 {
-                lines.extend(crate::wrapping::word_wrap_lines(
-                    [Line::from(format!("  {description}").dim())],
-                    usize::from(width),
-                ));
-            }
-            lines
-        })
-        .collect()
+    let mut entries = Vec::new();
+    for (heading, mikodex) in [
+        ("Mikodex commands", true),
+        ("Other slash commands", false),
+    ] {
+        let group: Vec<_> = items
+            .iter()
+            .filter(|(command, _)| is_mikodex_command(command) == mikodex)
+            .collect();
+        if group.is_empty() {
+            continue;
+        }
+        entries.push(vec![if mikodex {
+            Line::from(heading.cyan().bold())
+        } else {
+            Line::from(heading.dim().bold())
+        }]);
+        entries.extend(
+            group
+                .into_iter()
+                .map(|(command, description)| command_entry(command, description, width)),
+        );
+    }
+    entries
 }
 
 pub(super) fn max_scroll(items: &[(String, String)], area: Rect) -> usize {
@@ -102,5 +131,36 @@ pub(super) fn render(
         };
         hint
             .render(Rect::new(inner.x, inner.bottom() - 1, inner.width, 1), buf);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::entries;
+
+    #[test]
+    fn mikodex_commands_are_grouped_before_other_slash_commands() {
+        let items = vec![
+            ("help".to_owned(), "show help".to_owned()),
+            ("render".to_owned(), "change rendering".to_owned()),
+            ("task".to_owned(), "create a child task".to_owned()),
+            ("init".to_owned(), "initialize instructions".to_owned()),
+        ];
+        let labels: Vec<_> = entries(&items, 80)
+            .iter()
+            .map(|entry| entry[0].to_string())
+            .collect();
+
+        assert_eq!(
+            labels,
+            [
+                "Mikodex commands",
+                "/render",
+                "/task",
+                "Other slash commands",
+                "/help",
+                "/init",
+            ]
+        );
     }
 }
