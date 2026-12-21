@@ -21,7 +21,7 @@
 
 ## 패널과 포커스
 
-- 기본 배치는 왼쪽 Agent Command Center, 가운데 대화, 오른쪽 Slash commands 목록이다. 오른쪽 목록에는 명령과 설명을 표시하며 기본 배치에서는 120열 이상에서 나타난다. `/background`, `/layout`, `/render`, `/sidebar`, `/task`는 위쪽의 `Mikodex commands` 섹션에 모아 표시하고, 나머지 명령은 그 아래에 둔다.
+- 기본 배치는 왼쪽 Agent Command Center, 가운데 대화, 오른쪽 Slash commands 목록이다. 오른쪽 목록에는 명령과 설명을 표시하며 기본 배치에서는 120열 이상에서 나타난다. `/background`, `/layout`, `/render`, `/sidebar`, `/task`는 위쪽의 `Mikodex commands` 섹션에 모아 표시하고, OpenAI/Codex 기본 명령은 그 아래의 `Codex commands` 섹션에 둔다.
 - `/sidebar agent-command-center on|off`(별칭 `acc`)와 `/sidebar command-list on|off`(별칭 `cl`)로 각 패널을 제어한다. `/sidebar`는 현재 설정을 표시한다. 변경 사항은 재시작 후에도 유지한다.
 - 기본 배치에서 입력창이 비어 있으면 좌우 화살표로 보이는 패널 사이를 이동한다. 입력 중에는 화살표로 초안을 편집한다. 명령 목록에 포커스가 있으면 위아래 화살표로 스크롤한다.
 - `/side`는 보조 대화를 별도 패널에 연다. 클릭하거나 `Ctrl+/`로 대화 포커스를 바꿀 수 있다.

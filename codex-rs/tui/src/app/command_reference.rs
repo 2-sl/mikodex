@@ -39,7 +39,7 @@ fn entries(items: &[(String, String)], width: u16) -> Vec<Vec<Line<'static>>> {
     let mut entries = Vec::new();
     for (heading, mikodex) in [
         ("Mikodex commands", true),
-        ("Other slash commands", false),
+        ("Codex commands", false),
     ] {
         let group: Vec<_> = items
             .iter()
@@ -139,12 +139,16 @@ mod tests {
     use super::entries;
 
     #[test]
-    fn mikodex_commands_are_grouped_before_other_slash_commands() {
+    fn mikodex_commands_are_grouped_before_codex_commands() {
         let items = vec![
+            ("model".to_owned(), "choose a model".to_owned()),
             ("help".to_owned(), "show help".to_owned()),
-            ("render".to_owned(), "change rendering".to_owned()),
-            ("task".to_owned(), "create a child task".to_owned()),
+            ("background".to_owned(), "control the background".to_owned()),
             ("init".to_owned(), "initialize instructions".to_owned()),
+            ("layout".to_owned(), "manage panels".to_owned()),
+            ("render".to_owned(), "change rendering".to_owned()),
+            ("sidebar".to_owned(), "control sidebars".to_owned()),
+            ("task".to_owned(), "create a child task".to_owned()),
         ];
         let labels: Vec<_> = entries(&items, 80)
             .iter()
@@ -155,9 +159,13 @@ mod tests {
             labels,
             [
                 "Mikodex commands",
+                "/background",
+                "/layout",
                 "/render",
+                "/sidebar",
                 "/task",
-                "Other slash commands",
+                "Codex commands",
+                "/model",
                 "/help",
                 "/init",
             ]

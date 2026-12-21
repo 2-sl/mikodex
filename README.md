@@ -20,7 +20,8 @@ state with an installed Codex.
 - **Command reference sidebar.** In the default layout, a right sidebar lists available slash commands
   with short descriptions when the terminal is wide enough (120 columns or
   more). Mikodex commands (`/background`, `/layout`, `/render`, `/sidebar`,
-  and `/task`) appear together in a separate section at the top.
+  and `/task`) appear at the top in a Mikodex commands group. Original
+  Codex commands, including `/model`, appear below in a Codex commands group.
 - **Direct Agent Command Center selection.** Clicking a task row selects it and
   updates its details without opening the session. Clicking elsewhere in the
   Agent Command Center focuses that panel; Enter opens the selected session.
