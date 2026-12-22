@@ -666,7 +666,7 @@ impl App {
 
     pub(super) fn apply_agents_overview_thread_refresh(
         &mut self,
-        _app_server: &AppServerSession,
+        app_server: &AppServerSession,
         request_id: Uuid,
         result: Result<AgentsOverviewThreadRefresh, String>,
     ) {
@@ -795,7 +795,7 @@ impl App {
                     }
                     if let Some((mut thread, unread, latest_prompt)) = thread {
                         self.threads.overview.search_matches.remove(&thread_id);
-                        if unread {
+                        if unread && app_server.focused_conversation != Some(thread_id) {
                             self.threads.overview.unread.insert(thread_id);
                         } else {
                             self.threads.overview.unread.remove(&thread_id);

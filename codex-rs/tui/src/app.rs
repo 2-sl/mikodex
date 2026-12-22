@@ -1871,6 +1871,9 @@ impl App {
             if previous != visible {
                 app_server.attempted_revision = None;
             }
+            if let Some(id) = visible {
+                self.mark_agents_overview_thread_viewed(id);
+            }
             // Opening a full view counts immediately. Within the same view a new result's
             // receipt can arrive just before the terminal event that finishes rendering it.
             if let Some(id) = visible

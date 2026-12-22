@@ -1169,7 +1169,15 @@ impl AgentsOverviewView {
             }
             return;
         }
-        if self.agents_keymap.new_task.is_pressed(key) {
+        let new_task_pressed = self.agents_keymap.new_task.is_pressed(key)
+            || key.base_layout.is_some_and(|(character, modifiers)| {
+                self.agents_keymap.new_task.is_pressed(KeyEvent {
+                    code: KeyCode::Char(character),
+                    modifiers,
+                    ..key
+                })
+            });
+        if new_task_pressed {
             self.app_event_tx.send(AppEvent::NewAgentsOverviewSession {
                 backend_id: self.selected_row().and_then(|row| row.backend_id),
                 cwd: self.selected_row().map(|row| row.thread.cwd.to_path_buf()),

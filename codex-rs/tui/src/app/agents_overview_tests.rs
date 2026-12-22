@@ -1158,6 +1158,74 @@ async fn mikodex_agents_overview_new_task_accepts_hangul_jamo() {
 }
 
 #[tokio::test]
+async fn mikodex_agents_overview_new_task_uses_base_layout_during_hangul_composition() {
+    let mut app = make_test_app().await;
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    app.app_event_tx = AppEventSender::new(tx);
+    app.local_settings.tui.keymap.agents.new_task =
+        Some(KeybindingsSpec::One(KeybindingSpec("n".into())));
+    app.keymap = crate::keymap::RuntimeKeymap::from_config(&app.local_settings.tui.keymap)
+        .unwrap();
+    let mut view = app.agents_overview_view(Vec::new(), None);
+
+    let hangul_jamo = char::from_u32(0x315c).expect("valid Hangul compatibility jamo");
+    view.handle_key_event(KeyEvent {
+        code: KeyCode::Char(hangul_jamo),
+        base_layout: Some(('n', KeyModifiers::NONE)),
+        ..KeyEvent::new(KeyCode::Char('n'), KeyModifiers::NONE)
+    });
+
+    assert!(matches!(
+        rx.try_recv(),
+        Ok(AppEvent::NewAgentsOverviewSession { .. })
+    ));
+}
+
+#[tokio::test]
+async fn mikodex_viewed_task_stays_read_after_a_stale_overview_refresh() {
+    let mut app = make_test_app().await;
+    let owner = BackendId::new();
+    let (mut session, _commands, _events) =
+        overview_session_stub(owner, ThreadParamsMode::Embedded);
+    let thread_id = ThreadId::new();
+    app.bind_test_backend(owner);
+    assert!(app.backend_registry.observe(owner, thread_id));
+    app.threads.overview.unread.insert(thread_id);
+
+    app.mark_agents_overview_thread_viewed(thread_id);
+    assert!(!app.threads.overview.unread.contains(&thread_id));
+
+    session.focused_conversation = Some(thread_id);
+    let request = Uuid::new_v4();
+    app.agents_overview.active_refresh = Some((request, owner));
+    app.apply_agents_overview_thread_refresh(
+        &session,
+        request,
+        Ok(AgentsOverviewThreadRefresh {
+            cleared_unread: Vec::new(),
+            last_messages: HashMap::new(),
+            threads: HashMap::from([(
+                thread_id,
+                Some((
+                    overview_thread(
+                        thread_id,
+                        /*parent_thread_id*/ None,
+                        "Completed task",
+                        ThreadStatus::Idle,
+                    ),
+                    true,
+                    None,
+                )),
+            )]),
+            recent_seed_complete: true,
+            discovery: None,
+            pinned_thread_ids: None,
+        }),
+    );
+    assert!(!app.threads.overview.unread.contains(&thread_id));
+}
+
+#[tokio::test]
 async fn mikodex_acc_ctrl_enter_opens_selected_session_in_panel() {
     let mut app = make_test_app().await;
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();

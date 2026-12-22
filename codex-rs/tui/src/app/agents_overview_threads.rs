@@ -77,6 +77,12 @@ impl App {
         }
     }
 
+    pub(super) fn mark_agents_overview_thread_viewed(&mut self, thread_id: ThreadId) {
+        if self.threads.overview.unread.remove(&thread_id) {
+            self.repaint_agents_overview();
+        }
+    }
+
     pub(super) fn remove_agents_overview_thread(&mut self, thread_id: ThreadId) {
         self.prepare_agents_overview_removal(&std::collections::HashSet::from([thread_id]));
         self.threads.overview.search_matches.remove(&thread_id);
