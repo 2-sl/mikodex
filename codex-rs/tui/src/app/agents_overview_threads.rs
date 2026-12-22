@@ -83,6 +83,22 @@ impl App {
         }
     }
 
+    /// Applies a read-state notification without restoring unread on the conversation being viewed.
+    pub(super) fn track_agents_overview_notification_for_focused_thread(
+        &mut self,
+        notification: &ServerNotification,
+        focused_conversation: Option<ThreadId>,
+    ) -> bool {
+        let startup_restored = self.track_agents_overview_notification(notification);
+        if let ServerNotification::ThreadReadStateChanged(change) = notification
+            && let Ok(thread_id) = ThreadId::from_string(&change.thread_id)
+            && focused_conversation == Some(thread_id)
+        {
+            self.mark_agents_overview_thread_viewed(thread_id);
+        }
+        startup_restored
+    }
+
     pub(super) fn remove_agents_overview_thread(&mut self, thread_id: ThreadId) {
         self.prepare_agents_overview_removal(&std::collections::HashSet::from([thread_id]));
         self.threads.overview.search_matches.remove(&thread_id);

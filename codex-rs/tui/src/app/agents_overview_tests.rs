@@ -1226,6 +1226,82 @@ async fn mikodex_viewed_task_stays_read_after_a_stale_overview_refresh() {
 }
 
 #[tokio::test]
+async fn mikodex_focused_task_stays_read_after_queued_read_state_replay() {
+    let mut app = make_test_app().await;
+    let owner = BackendId::new();
+    let (mut session, _commands, _events) =
+        overview_session_stub(owner, ThreadParamsMode::Embedded);
+    let thread_id = ThreadId::new();
+    app.bind_test_backend(owner);
+    assert!(app.backend_registry.observe(owner, thread_id));
+    app.threads.overview.unread.insert(thread_id);
+    app.mark_agents_overview_thread_viewed(thread_id);
+    session.focused_conversation = Some(thread_id);
+
+    let request = Uuid::new_v4();
+    app.agents_overview.active_refresh = Some((request, owner));
+    let stale_unread = ServerNotification::ThreadReadStateChanged(
+        codex_app_server_protocol::ThreadReadStateChangedNotification {
+            thread_id: thread_id.to_string(),
+            read_state: codex_app_server_protocol::ThreadReadState {
+                first_unread: Some(codex_app_server_protocol::ThreadUnreadPosition::ThreadStart),
+                revision: "stale-unread".into(),
+            },
+        },
+    );
+    app.track_agents_overview_notification_for_focused_thread(
+        &stale_unread,
+        session.focused_conversation,
+    );
+    assert!(!app.threads.overview.unread.contains(&thread_id));
+    assert!(
+        app.threads
+            .overview
+            .refresh_notifications
+            .contains_key(&thread_id)
+    );
+
+    app.apply_agents_overview_thread_refresh(
+        &session,
+        request,
+        Ok(AgentsOverviewThreadRefresh {
+            cleared_unread: Vec::new(),
+            last_messages: HashMap::new(),
+            threads: HashMap::from([(
+                thread_id,
+                Some((
+                    overview_thread(
+                        thread_id,
+                        /*parent_thread_id*/ None,
+                        "Completed task",
+                        ThreadStatus::Idle,
+                    ),
+                    true,
+                    None,
+                )),
+            )]),
+            recent_seed_complete: true,
+            discovery: None,
+            pinned_thread_ids: None,
+        }),
+    );
+    assert!(!app.threads.overview.unread.contains(&thread_id));
+
+    let other_thread = ThreadId::new();
+    let other_unread = ServerNotification::ThreadReadStateChanged(
+        codex_app_server_protocol::ThreadReadStateChangedNotification {
+            thread_id: other_thread.to_string(),
+            read_state: codex_app_server_protocol::ThreadReadState {
+                first_unread: Some(codex_app_server_protocol::ThreadUnreadPosition::ThreadStart),
+                revision: "other-unread".into(),
+            },
+        },
+    );
+    app.track_agents_overview_notification_for_focused_thread(&other_unread, None);
+    assert!(app.threads.overview.unread.contains(&other_thread));
+}
+
+#[tokio::test]
 async fn mikodex_acc_ctrl_enter_opens_selected_session_in_panel() {
     let mut app = make_test_app().await;
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();

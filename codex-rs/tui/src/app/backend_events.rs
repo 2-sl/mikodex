@@ -225,7 +225,11 @@ impl App {
                                 | ServerNotification::ThreadReadStateChanged(_)
                         )
                     {
-                        startup_restored = self.track_agents_overview_notification(notification);
+                        startup_restored = self
+                            .track_agents_overview_notification_for_focused_thread(
+                                notification,
+                                app_server.focused_conversation,
+                            );
                         self.repaint_agents_overview();
                     }
                     if let ServerNotification::ThreadStatusChanged(status) = notification {

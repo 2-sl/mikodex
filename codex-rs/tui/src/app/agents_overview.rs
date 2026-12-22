@@ -875,7 +875,10 @@ impl App {
                     }
                     continue;
                 }
-                self.track_agents_overview_notification(&notification);
+                self.track_agents_overview_notification_for_focused_thread(
+                    &notification,
+                    app_server.focused_conversation,
+                );
             }
         }
         let overview = &mut self.agents_overview;

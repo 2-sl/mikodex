@@ -17,7 +17,7 @@ state with an installed Codex.
   under the current task. Agent-created `create_thread` tasks are also shown as
   descendants, with tree connectors and creator labels in the Agent Command Center.
 - **New task shortcut.** Press n or Hangul ㅜ to create a task from the selected Agent Command Center row. Hangul input starts immediately from the physical n key even while the IME is composing ㅜ.
-- **Unread task marker.** The blue unread dot clears when you open a task and its conversation is shown; a delayed task-list refresh will not restore it while you are viewing that task.
+- **Unread task marker.** The blue unread dot clears when you open and view a task. A delayed task-list refresh or read-state notification will not restore it while that conversation is focused.
 - **Command reference sidebar.** In the default layout, a right sidebar lists available slash commands
   with short descriptions when the terminal is wide enough (120 columns or
   more). Mikodex commands (`/background`, `/layout`, `/render`, `/sidebar`,

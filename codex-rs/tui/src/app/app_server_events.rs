@@ -563,7 +563,10 @@ impl App {
                 .entry(thread_id)
                 .or_default();
         }
-        let startup_restored = self.track_agents_overview_notification(&notification);
+        let startup_restored = self.track_agents_overview_notification_for_focused_thread(
+            &notification,
+            app_server_client.focused_conversation,
+        );
         if let ServerNotification::ThreadSettingsUpdated(settings) = &notification
             && let Ok(thread_id) = ThreadId::from_string(&settings.thread_id)
         {
