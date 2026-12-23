@@ -89,7 +89,10 @@ fn claim_daemon_sync(install: &Install, log_dir: &Path) -> std::io::Result<Optio
     if receipt.tag_name != ROLLING_TAG
         || receipt.package_version != install.version
         || receipt.asset_sha256.len() != 64
-        || !receipt.asset_sha256.bytes().all(|byte| byte.is_ascii_hexdigit())
+        || !receipt
+            .asset_sha256
+            .bytes()
+            .all(|byte| byte.is_ascii_hexdigit())
     {
         return Ok(None);
     }
@@ -112,7 +115,6 @@ fn claim_daemon_sync(install: &Install, log_dir: &Path) -> std::io::Result<Optio
     }
 }
 
-
 #[cfg(windows)]
 pub async fn sync_managed_daemon_after_rolling_update() {
     let Some(install) = current_install() else {
@@ -134,7 +136,11 @@ pub async fn sync_managed_daemon_after_rolling_update() {
     };
 
     let append_log = |message: &str| {
-        if let Ok(mut log) = fs::OpenOptions::new().create(true).append(true).open(&log_path) {
+        if let Ok(mut log) = fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&log_path)
+        {
             let _ = writeln!(log, "{message}");
         }
     };

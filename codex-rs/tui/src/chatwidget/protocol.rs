@@ -136,6 +136,16 @@ impl ChatWidget {
                         .clone()
                         .zip(self.bottom_pane.status_elapsed());
                     self.reset_review_mode();
+                    self.flush_interrupt_activity();
+                    self.finish_mcp_calls();
+                    // Computer actions live in the active cell instead of a shared MCP group.
+                    if let Some(computer) = self.transcript.active_cell.as_mut().and_then(|cell| {
+                        cell.as_any_mut()
+                            .downcast_mut::<history_cell::ComputerActivityCell>()
+                    }) {
+                        computer.mark_failed();
+                    }
+                    self.flush_completed_tool_activity();
                     self.turn_lifecycle.finish();
                     self.update_task_running_state();
                     self.request_redraw();
@@ -202,6 +212,9 @@ impl ChatWidget {
             }
             ServerNotification::ItemStarted(notification) => {
                 self.handle_item_started_notification(notification, replay_kind);
+            }
+            ServerNotification::McpToolCallProgress(progress) => {
+                self.handle_mcp_progress_now(progress);
             }
             ServerNotification::ItemCompleted(notification) => {
                 self.handle_item_completed_notification(notification, replay_kind);
@@ -489,7 +502,6 @@ impl ChatWidget {
             | ServerNotification::ThreadSampleTextDelta(_)
             | ServerNotification::McpServerEventStream(_)
             | ServerNotification::FileChangePatchUpdated(_)
-            | ServerNotification::McpToolCallProgress(_)
             | ServerNotification::AppListUpdated(_)
             | ServerNotification::EnvironmentConnected(_)
             | ServerNotification::EnvironmentDisconnected(_)
@@ -552,7 +564,11 @@ impl ChatWidget {
         let mut recourse = self.safety_recourse.take_if(|_| live_turn);
         let was_replaying_turn_completion = self.thread_usage.replaying_turn_completion;
         self.thread_usage.replaying_turn_completion = replay_kind.is_some();
-        // A transport gap can omit item/completed for a command already on screen.
+        let previous_completion = self
+            .turn_lifecycle
+            .completing_turn_id
+            .replace(notification.turn.id.clone());
+        // A transport gap can omit item/completed for a tool already on screen.
         // Finish its existing row before processing the turn's final answer.
         if replay_kind.is_none() && notification.turn.status != TurnStatus::InProgress {
             for item in notification.turn.item_payloads() {
@@ -562,6 +578,8 @@ impl ChatWidget {
                     && !self.interrupts.has_item_completion(id)
                 {
                     self.on_command_execution_completed(item.clone());
+                } else if self.completes_pending_mcp_call(item, &notification.turn.id) {
+                    self.on_mcp_tool_call_completed(item.clone());
                 }
             }
         }
@@ -673,6 +691,7 @@ impl ChatWidget {
         if replay_kind.is_none() {
             self.finish_realtime_turn(&notification.turn.id);
         }
+        self.turn_lifecycle.completing_turn_id = previous_completion;
         self.thread_usage.replaying_turn_completion = was_replaying_turn_completion;
     }
 
@@ -785,7 +804,7 @@ impl ChatWidget {
                 self.on_patch_apply_begin_at(file_update_changes_to_display(changes), timestamp_ms);
             }
             item @ ThreadItemPayload::McpToolCall { .. } => {
-                self.on_mcp_tool_call_started_at(item, timestamp_ms)
+                self.on_mcp_tool_call_started_at(item, notification.turn_id.clone(), timestamp_ms)
             }
             item @ ThreadItemPayload::DynamicToolCall { .. } => {
                 self.on_dynamic_tool_item_at(item, timestamp_ms)
@@ -808,15 +827,15 @@ impl ChatWidget {
                 agents_states,
             } => self.on_collab_agent_tool_call_at(
                 ThreadItemPayload::CollabAgentToolCall {
-                id,
-                tool,
-                status,
-                sender_thread_id,
-                receiver_thread_ids,
-                prompt,
-                model,
-                reasoning_effort,
-                agents_states,
+                    id,
+                    tool,
+                    status,
+                    sender_thread_id,
+                    receiver_thread_ids,
+                    prompt,
+                    model,
+                    reasoning_effort,
+                    agents_states,
                 },
                 timestamp_ms,
             ),
@@ -908,11 +927,11 @@ fn final_agent_message_with_timestamp(
         let item = &timed_item.payload;
 
         match item {
-        ThreadItemPayload::AgentMessage {
-            text,
+            ThreadItemPayload::AgentMessage {
+                text,
 
-            phase: Some(MessagePhase::FinalAnswer) | None,
-            ..
+                phase: Some(MessagePhase::FinalAnswer) | None,
+                ..
             } if !realtime_delegated || !realtime::is_private_realtime_agent_item(item) => Some((
                 item,
                 text.as_str(),
@@ -923,7 +942,7 @@ fn final_agent_message_with_timestamp(
                 ),
             )),
 
-        _ => None,
+            _ => None,
         }
     })
 }

@@ -73,29 +73,19 @@ impl AgentsOverviewView {
     }
 
     fn docked_details_height(&self, area_height: u16) -> u16 {
-        let default_height =
-            (u32::from(area_height) * 2 / 5).clamp(12, 26) as u16;
-        let preferred_height = self
-            .state()
-            .docked_details_height
-            .unwrap_or(default_height);
+        let default_height = (u32::from(area_height) * 2 / 5).clamp(12, 26) as u16;
+        let preferred_height = self.state().docked_details_height.unwrap_or(default_height);
         Self::clamp_docked_details_height(preferred_height, area_height)
     }
 
-    pub(in crate::app) fn clamp_docked_details_height(
-        requested: u16,
-        area_height: u16,
-    ) -> u16 {
+    pub(in crate::app) fn clamp_docked_details_height(requested: u16, area_height: u16) -> u16 {
         let maximum = area_height
             .saturating_sub(MIN_DOCKED_LIST_HEIGHT + 1)
             .max(MIN_DOCKED_DETAILS_HEIGHT);
         requested.clamp(MIN_DOCKED_DETAILS_HEIGHT, maximum)
     }
 
-    pub(in crate::app) fn docked_details_divider(
-        &self,
-        area: Rect,
-    ) -> Option<(Rect, u16)> {
+    pub(in crate::app) fn docked_details_divider(&self, area: Rect) -> Option<(Rect, u16)> {
         if area.height < 34 || area.width < 20 {
             return None;
         }
@@ -143,10 +133,9 @@ impl AgentsOverviewView {
             ),
             Style::default().dim(),
         );
-
     }
 
-        pub(super) fn dock_loading_glyph(&self, started_at: Instant) -> &'static str {
+    pub(super) fn dock_loading_glyph(&self, started_at: Instant) -> &'static str {
         self.dock_motion.as_ref().map_or("", |(motion, frames)| {
             loading_glyph_with_delay(started_at, LOADING_FRAME_INTERVAL, *motion, frames)
         })
@@ -297,8 +286,8 @@ impl Renderable for AgentsOverviewView {
         }
         let mut state = self.state();
         state.row_hits.clear();
-        state.rendered_threads.clear();
-state.details_scroll_area = if help || layout.details.is_empty() {
+
+        state.details_scroll_area = if help || layout.details.is_empty() {
             Rect::default()
         } else {
             layout.details

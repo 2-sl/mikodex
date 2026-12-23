@@ -35,9 +35,15 @@ fn mikodex_file_tree_comparison_detects_same_version_binary_changes() -> anyhow:
 
     assert!(package_trees_match(&installed, &staged)?);
     write_receipt(staged.as_path(), ROLLING_TAG, &"b".repeat(64), "0.172.0")?;
-    assert!(package_trees_match(&installed, &staged)?, "receipts are excluded from package-tree identity");
+    assert!(
+        package_trees_match(&installed, &staged)?,
+        "receipts are excluded from package-tree identity"
+    );
     std::fs::write(staged.join("bin/extra.exe"), b"extra")?;
-    assert!(!package_trees_match(&installed, &staged)?, "added package files must be detected");
+    assert!(
+        !package_trees_match(&installed, &staged)?,
+        "added package files must be detected"
+    );
     std::fs::remove_file(staged.join("bin/extra.exe"))?;
     std::fs::write(staged.join("bin/mikodex.exe"), b"binary-v2")?;
     assert!(!package_trees_match(&installed, &staged)?);
@@ -46,8 +52,8 @@ fn mikodex_file_tree_comparison_detects_same_version_binary_changes() -> anyhow:
 #[test]
 fn mikodex_archive_validation_rejects_paths_outside_the_package_root() -> anyhow::Result<()> {
     use std::io::Write;
-    use zip::write::SimpleFileOptions;
     use zip::ZipWriter;
+    use zip::write::SimpleFileOptions;
 
     let temp = tempfile::tempdir()?;
     let archive_path = temp.path().join("unsafe.zip");
@@ -63,7 +69,6 @@ fn mikodex_archive_validation_rejects_paths_outside_the_package_root() -> anyhow
     assert!(!temp.path().join("escape.exe").exists());
     Ok(())
 }
-
 
 #[cfg(windows)]
 #[test]
@@ -86,7 +91,13 @@ fn mikodex_windows_swap_installs_staged_package_and_records_completion() -> anyh
     let pid = parent.id().to_string();
     assert!(parent.wait()?.success());
     let output = std::process::Command::new("powershell.exe")
-        .args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File"])
+        .args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-File",
+        ])
         .arg(&script)
         .args(["-ParentPid", &pid, "-InstallRoot"])
         .arg(&install)
@@ -98,7 +109,11 @@ fn mikodex_windows_swap_installs_staged_package_and_records_completion() -> anyh
         .arg(&log)
         .args(["-PackageVersion", "0.174.0"])
         .output()?;
-    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
     assert_eq!(fs::read(install.join("new.txt"))?, b"new");
     assert!(!install.join("old.txt").exists());
     assert!(fs::read_to_string(log)?.contains("0.174.0"));
@@ -158,11 +173,26 @@ fn mikodex_daemon_sync_claims_each_valid_package_once() -> anyhow::Result<()> {
     write_receipt(&install.root, ROLLING_TAG, "malformed", &install.version)?;
     assert!(claim_daemon_sync(&install, logs.path())?.is_none());
     assert_eq!(fs::read_dir(logs.path())?.count(), 0);
-    write_receipt(&install.root, ROLLING_TAG, &"a".repeat(64), &install.version)?;
+    write_receipt(
+        &install.root,
+        ROLLING_TAG,
+        &"a".repeat(64),
+        &install.version,
+    )?;
     assert!(claim_daemon_sync(&install, logs.path())?.is_some());
-    write_receipt(&install.root, ROLLING_TAG, &"A".repeat(64), &install.version)?;
+    write_receipt(
+        &install.root,
+        ROLLING_TAG,
+        &"A".repeat(64),
+        &install.version,
+    )?;
     assert!(claim_daemon_sync(&install, logs.path())?.is_none());
-    write_receipt(&install.root, ROLLING_TAG, &"b".repeat(64), &install.version)?;
+    write_receipt(
+        &install.root,
+        ROLLING_TAG,
+        &"b".repeat(64),
+        &install.version,
+    )?;
     assert!(claim_daemon_sync(&install, logs.path())?.is_some());
     assert_eq!(fs::read_dir(logs.path())?.count(), 2);
     Ok(())

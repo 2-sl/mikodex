@@ -299,9 +299,9 @@ pub fn require_logon_sandbox_creds(
     run_setup_refresh_inner(
         request,
         crate::setup::SetupRootOverrides {
-            read_roots: Some(needed_read),
+            read_roots: read_roots_override.map(<[PathBuf]>::to_vec),
             read_roots_include_platform_defaults,
-            write_roots: Some(needed_write),
+            write_roots: write_roots_override.map(<[PathBuf]>::to_vec),
             deny_read_paths: Some(deny_read_paths_override.to_vec()),
             deny_write_paths: Some(deny_write_paths_override.to_vec()),
         },

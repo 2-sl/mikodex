@@ -1313,8 +1313,8 @@ fn auth_check(config: &Config, workload_identity_authenticated: bool) -> DoctorC
             let mut check =
                 DoctorCheck::new("auth.credentials", "auth", status, summary).details(details);
             if status == CheckStatus::Fail {
-                check =
-                    check.remediation("Run mikodex login again or provide a supported auth env var.");
+                check = check
+                    .remediation("Run mikodex login again or provide a supported auth env var.");
             }
             check
         }

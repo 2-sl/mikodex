@@ -37,10 +37,7 @@ fn command_entry(command: &str, description: &str, width: u16) -> Vec<Line<'stat
 
 fn entries(items: &[(String, String)], width: u16) -> Vec<Vec<Line<'static>>> {
     let mut entries = Vec::new();
-    for (heading, mikodex) in [
-        ("Mikodex commands", true),
-        ("Codex commands", false),
-    ] {
+    for (heading, mikodex) in [("Mikodex commands", true), ("Codex commands", false)] {
         let group: Vec<_> = items
             .iter()
             .filter(|(command, _)| is_mikodex_command(command) == mikodex)
@@ -129,8 +126,7 @@ pub(super) fn render(
         } else {
             Line::from("Click or Right focus".dim())
         };
-        hint
-            .render(Rect::new(inner.x, inner.bottom() - 1, inner.width, 1), buf);
+        hint.render(Rect::new(inner.x, inner.bottom() - 1, inner.width, 1), buf);
     }
 }
 

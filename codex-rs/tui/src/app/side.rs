@@ -7,8 +7,8 @@
 //! material only and steer the agent away from mutations unless the side conversation explicitly asks
 //! for them.
 
-use super::*;
 use super::side_companion::SideCompanion;
+use super::*;
 use crate::app_event::SideStartMode;
 use crate::app_server_session::SideChatStorage;
 use crate::chatwidget::InterruptedTurnNoticeMode;
@@ -1176,7 +1176,6 @@ impl App {
                     widget.handle_side_thread_session(session);
                     self.thread_views
                         .insert(key, super::thread_views::ThreadView::new(widget));
-
                 }
                 let channel = self.ensure_thread_channel(child_thread_id);
                 channel.backend_id = Some(app_server.backend_id());

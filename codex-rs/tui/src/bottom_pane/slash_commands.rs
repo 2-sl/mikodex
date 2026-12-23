@@ -352,9 +352,9 @@ pub(crate) fn has_slash_command_prefix(
     .into_iter()
     .any(|command| {
         match_command_name(command.command(), &name.to_lowercase()).is_some()
-            || qwerty_name
-                .as_deref()
-                .is_some_and(|candidate| match_command_name(command.command(), &candidate.to_lowercase()).is_some())
+            || qwerty_name.as_deref().is_some_and(|candidate| {
+                match_command_name(command.command(), &candidate.to_lowercase()).is_some()
+            })
     })
 }
 

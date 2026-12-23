@@ -1144,7 +1144,12 @@ async fn plugin_list_refreshes_plugins_from_each_cwd(
     };
     let versions = ["1.1.0", "2.0.0"];
     for ((repo, name), version) in repos.iter().zip(names).zip(versions) {
-        for directory in [".git", ".mikodex", ".agents/plugins", "sample/.codex-plugin"] {
+        for directory in [
+            ".git",
+            ".mikodex",
+            ".agents/plugins",
+            "sample/.codex-plugin",
+        ] {
             std::fs::create_dir_all(repo.join(directory))?;
         }
         std::fs::write(

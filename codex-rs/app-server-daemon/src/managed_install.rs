@@ -270,7 +270,11 @@ pub(crate) fn path_digest(path: &Path) -> [u8; 32] {
 }
 
 fn managed_codex_file_name() -> &'static str {
-    if cfg!(windows) { "mikodex.exe" } else { "mikodex" }
+    if cfg!(windows) {
+        "mikodex.exe"
+    } else {
+        "mikodex"
+    }
 }
 
 fn parse_codex_version(output: &str) -> Result<String> {

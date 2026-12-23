@@ -202,7 +202,9 @@ impl AgentsOverviewDockLayout {
                 continue;
             }
             let style = if app.is_panel_focused(placement.panel.id) {
-                Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD)
+                Style::default()
+                    .fg(Color::Cyan)
+                    .add_modifier(Modifier::BOLD)
             } else {
                 Style::default().fg(Color::DarkGray)
             };
@@ -234,10 +236,7 @@ fn panel_drag_region(panel: PanelId, area: Rect) -> Rect {
     Rect::new(handle.x, handle.y, width, 1)
 }
 
-fn side_session_areas(
-    app: &App,
-    panes: &super::side_pane::SidePaneLayout,
-) -> [(PanelId, Rect); 2] {
+fn side_session_areas(app: &App, panes: &super::side_pane::SidePaneLayout) -> [(PanelId, Rect); 2] {
     let passive_full = panes.passive.union(panes.tab_strip);
     if super::side_pane::side_session_is_active(app) {
         [
@@ -1023,7 +1022,8 @@ impl App {
             }
             if let Some(source) = dock.panels().iter().find_map(|placement| {
                 let drag_region = panel_drag_region(placement.panel.id, placement.area);
-                (!drag_region.is_empty() && drag_region.contains(point)).then_some(placement.panel.id)
+                (!drag_region.is_empty() && drag_region.contains(point))
+                    .then_some(placement.panel.id)
             }) {
                 match current_layout_expression(self, tui, &dock) {
                     Ok(expression) => {
@@ -1174,10 +1174,7 @@ mod tests {
             /*target center*/ 60,
             /*middle row*/ 12,
         );
-        assert_eq!(
-            preview,
-            format!("v1:columns(session-{thread_id},main)")
-        );
+        assert_eq!(preview, format!("v1:columns(session-{thread_id},main)"));
         assert_eq!(
             panel_layout::panel_ids(&preview).expect("preview has valid panel IDs"),
             vec![target, source]
@@ -1209,7 +1206,6 @@ mod tests {
         assert_eq!(buffer[(outer.x, outer.y)].fg, Color::Cyan);
     }
 }
-
 
 #[cfg(test)]
 mod mikodex_live_panel_arrangement_tests {

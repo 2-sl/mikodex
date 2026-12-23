@@ -1,7 +1,7 @@
 //! Retained state for TUI conversations.
+use super::side_companion::SideCompanion;
 use super::task_agents::TaskAgents;
 use super::*;
-use super::side_companion::SideCompanion;
 use crate::backend_id::BackendId;
 use crate::backend_id::ThreadKey;
 use codex_app_server_client::AppServerEvent;
@@ -390,7 +390,7 @@ impl App {
         {
             // A foreground stream may predate its settings snapshot. Once
             // parked it needs a new snapshot before local-only promotion.
-            channel.history_may_be_incomplete = true;
+            channel.mark_history_gap();
         }
         if self.threads.parked_stores.is_empty() {
             return;

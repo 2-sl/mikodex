@@ -17,6 +17,7 @@ use codex_app_server_protocol::DynamicToolFunctionSpec;
 use codex_app_server_protocol::DynamicToolNamespaceSpec;
 use codex_app_server_protocol::DynamicToolNamespaceTool;
 use codex_app_server_protocol::DynamicToolSpec;
+use codex_app_server_protocol::FunctionCallOutputKind;
 use codex_app_server_protocol::GeneratedImageRef;
 use codex_app_server_protocol::GetAccountParams;
 use codex_app_server_protocol::GetAccountResponse;
@@ -65,6 +66,7 @@ use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 use serde_json::json;
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::collections::HashSet;
 use std::time::Duration;
@@ -381,7 +383,11 @@ async fn execute_inner(
                     },
                 })
                 .await?;
-            let threads = response.data.iter().map(|thread| thread_summary(thread, &task_lineage)).collect::<Vec<_>>();
+            let threads = response
+                .data
+                .iter()
+                .map(|thread| thread_summary(thread, &task_lineage))
+                .collect::<Vec<_>>();
             let navigation_hint = "Link to a returned thread in Markdown as [title](codex://threads/<id>); clicking opens it in the TUI.";
             if archived {
                 return Ok(json!({
@@ -1213,17 +1219,47 @@ fn parse_delegated_prompt(prompt: &str) -> Option<(String, String)> {
     Some((unescape(source), unescape(delegated)))
 }
 
-pub(crate) fn parse_delegated_tool_output(
-    name: &str,
-    namespace: Option<&str>,
-    output: &FunctionCallOutputBody,
-) -> Option<(String, String)> {
-    if !matches!(namespace, Some(NAMESPACE | "codex_app"))
-        || !matches!(name, "create_thread" | "send_message_to_thread")
+pub(crate) fn parse_delegated_tool_output(item: &ThreadItemPayload) -> Option<(String, String)> {
+    let ThreadItemPayload::FunctionCallOutput {
+        name,
+        namespace,
+        output,
+        kind,
+        ..
+    } = item
+    else {
+        return None;
+    };
+    if !matches!(namespace.as_deref(), Some(NAMESPACE | "codex_app"))
+        || !matches!(name.as_str(), "create_thread" | "send_message_to_thread")
     {
         return None;
     }
-    parse_delegated_prompt(output.to_text().as_deref()?)
+    match (kind, output) {
+        (Some(FunctionCallOutputKind::Delegation), FunctionCallOutputBody::Text(text)) => {
+            parse_delegated_prompt(text)
+        }
+        (None, _) => parse_delegated_prompt(output.to_text().as_deref()?),
+        (Some(FunctionCallOutputKind::Delegation), FunctionCallOutputBody::ContentItems(_))
+        | (Some(FunctionCallOutputKind::Automation | FunctionCallOutputKind::ToolResult), _) => {
+            None
+        }
+    }
+}
+
+pub(crate) fn marked_delegation_text(item: &ThreadItemPayload) -> Option<Cow<'_, str>> {
+    let ThreadItemPayload::FunctionCallOutput {
+        kind: Some(FunctionCallOutputKind::Delegation),
+        output: FunctionCallOutputBody::Text(text),
+        ..
+    } = item
+    else {
+        return None;
+    };
+    let prompt = codex_state::delegation_input(text)
+        .map(Cow::Owned)
+        .unwrap_or(Cow::Borrowed(text.as_str()));
+    (!prompt.trim().is_empty()).then_some(prompt)
 }
 
 fn same_thread_id(first: &str, second: &str) -> bool {
@@ -1238,13 +1274,7 @@ async fn register_background_thread(
     thread: Thread,
     task_tools_available: bool,
 ) -> Result<(), String> {
-    register_background_thread_with_lineage(
-        app_event_tx,
-        thread,
-        task_tools_available,
-        None,
-    )
-    .await
+    register_background_thread_with_lineage(app_event_tx, thread, task_tools_available, None).await
 }
 
 async fn register_background_thread_with_lineage(
@@ -1336,6 +1366,7 @@ async fn start_turn(
             // preserving tool authority takes precedence over legacy fallback.
             tool_output: Some(Box::new(TurnToolOutput {
                 retain: true,
+                kind: Some(FunctionCallOutputKind::Delegation),
                 name: tool.to_string(),
                 namespace: Some(NAMESPACE.to_string()),
                 output: FunctionCallOutputBody::Text(prompt),
@@ -1492,25 +1523,27 @@ fn turn_summary(turn: &Turn, include_outputs: bool, output_chars: usize) -> Valu
                 name,
                 namespace,
                 output,
+                ..
             } => {
-                let mut item = json!({
+                let mut summary = json!({
                     "type": "functionCallOutput", "id": id, "name": name, "namespace": namespace
                 });
-                if let Some((source_thread_id, delegated)) =
-                    parse_delegated_tool_output(name, namespace.as_deref(), output)
+                if let Some((source_thread_id, delegated)) = parse_delegated_tool_output(item)
                 {
-                    item["codexDelegation"] = json!({
+                    summary["codexDelegation"] = json!({
                         "sourceThreadId": source_thread_id,
                         "input": truncate(&delegated, DEFAULT_OUTPUT_CHARS)
                     });
+                } else if let Some(prompt) = marked_delegation_text(item) {
+                    summary["prompt"] = json!(truncate(&prompt, DEFAULT_OUTPUT_CHARS));
                 }
                 if include_outputs {
-                    item["output"] = output_summary(
+                    summary["output"] = output_summary(
                         output.to_text().as_deref().unwrap_or("[non-text output]"),
                         output_chars,
                     );
                 }
-                item
+                summary
             }
             ThreadItemPayload::AgentMessage { id, text, phase, .. } => json!({
                 "type": "agentMessage", "id": id, "text": text, "phase": phase

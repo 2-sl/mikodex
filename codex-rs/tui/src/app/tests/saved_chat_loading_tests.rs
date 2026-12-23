@@ -292,7 +292,6 @@ async fn saved_chat_retry_and_supersession_with_pending_requests() -> Result<()>
     Ok(())
 }
 
-
 #[tokio::test]
 async fn mikodex_restores_saved_side_chat_and_child_history() -> Result<()> {
     boxed_future!(reopen_saved_side_chat(DuringOpen::RestoreState)).await

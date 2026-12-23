@@ -1164,8 +1164,7 @@ async fn mikodex_agents_overview_new_task_uses_base_layout_during_hangul_composi
     app.app_event_tx = AppEventSender::new(tx);
     app.local_settings.tui.keymap.agents.new_task =
         Some(KeybindingsSpec::One(KeybindingSpec("n".into())));
-    app.keymap = crate::keymap::RuntimeKeymap::from_config(&app.local_settings.tui.keymap)
-        .unwrap();
+    app.keymap = crate::keymap::RuntimeKeymap::from_config(&app.local_settings.tui.keymap).unwrap();
     let mut view = app.agents_overview_view(Vec::new(), None);
 
     let hangul_jamo = char::from_u32(0x315c).expect("valid Hangul compatibility jamo");
@@ -2267,6 +2266,7 @@ async fn agents_overview_details_render_markdown() {
                 thread.id.clone(),
                 "turn".into(),
                 ThreadItemPayload::AgentMessage {
+                    file_environment: None,
                     moderation: None,
                     id: "answer".into(),
                     text: message.into(),
@@ -2437,6 +2437,7 @@ async fn agents_overview_reasoning_uses_existing_events_and_expires_with_attachm
             parent.id.clone(),
             "previous-turn".into(),
             ThreadItemPayload::AgentMessage {
+                file_environment: None,
                 moderation: None,
                 id: "answer".into(),
                 text: "Previous answer".into(),

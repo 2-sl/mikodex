@@ -614,19 +614,28 @@ fn mikodex_collapsed_tool_timestamp_shares_its_disclosure_footer_row() {
         /*bidi_layout*/ false,
         Some(shortcut),
     );
-    let area = Rect::new(/*x*/ 0, /*y*/ 0, /*width*/ 100, /*height*/ 4);
+    let area = Rect::new(
+        /*x*/ 0, /*y*/ 0, /*width*/ 100, /*height*/ 4,
+    );
     let mut buffer = Buffer::empty(area);
     layout.render(area, &mut buffer, /*start_row*/ 0);
     let rendered = buffer
         .content
         .chunks(usize::from(area.width))
-        .map(|row| row.iter().map(ratatui::buffer::Cell::symbol).collect::<String>())
+        .map(|row| {
+            row.iter()
+                .map(ratatui::buffer::Cell::symbol)
+                .collect::<String>()
+        })
         .collect::<Vec<_>>();
-    assert!(rendered.iter().any(|line| {
-        line.contains("+ 7 lines")
-            && line.contains(&format!("{} to expand", shortcut.display_label()))
-            && line.contains("5:01 PM")
-    }), "{rendered:?}");
+    assert!(
+        rendered.iter().any(|line| {
+            line.contains("+ 7 lines")
+                && line.contains(&format!("{} to expand", shortcut.display_label()))
+                && line.contains("5:01 PM")
+        }),
+        "{rendered:?}"
+    );
 }
 #[test]
 fn mikodex_assistant_timestamp_is_appended_to_the_message_line() {
@@ -635,7 +644,10 @@ fn mikodex_assistant_timestamp_is_appended_to_the_message_line() {
     )];
     crate::terminal_hyperlinks::append_timestamp_to_hyperlink_lines(&mut lines, "9:52 AM");
     assert_eq!(lines.len(), 1);
-    assert_eq!(lines[0].line.to_string(), "Assistant answer \u{2022} 9:52 AM");
+    assert_eq!(
+        lines[0].line.to_string(),
+        "Assistant answer \u{2022} 9:52 AM"
+    );
 }
 
 #[tokio::test]

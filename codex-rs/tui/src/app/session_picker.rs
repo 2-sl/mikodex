@@ -26,13 +26,17 @@ impl App {
         thread_id: ThreadId,
         input: &mut ThreadInputState,
     ) {
-        if (!input.pending_steers.is_empty() || input.has_unconfirmed_messages())
-            && let Some(channel) = self.threads.thread_event_channels.get(&thread_id)
-        {
+        if let Some(channel) = self.threads.thread_event_channels.get(&thread_id) {
             let store = channel.store.lock().await;
-            let confirmed =
-                super::thread_events::confirmed_user_message_ids(&store.turns, store.buffer.iter());
-            input.reconcile_confirmed_messages(&confirmed);
+            let live = store.buffer.iter().filter_map(ThreadBufferedEvent::turn);
+            input.reconcile_reopened_queue(store.turns.iter().chain(live));
+            if !input.pending_steers.is_empty() || input.has_unconfirmed_messages() {
+                let confirmed = super::thread_events::confirmed_user_message_ids(
+                    &store.turns,
+                    store.buffer.iter(),
+                );
+                input.reconcile_confirmed_messages(&confirmed);
+            }
         }
     }
 
@@ -144,16 +148,18 @@ impl App {
                     }
                 }
             }
-            SessionSelection::Exit | SessionSelection::StartFresh => match self.load_local_settings().await {
-                Ok((settings, show_raw_agent_reasoning)) => {
-                    self.config.show_raw_agent_reasoning = show_raw_agent_reasoning;
-                    self.local_settings = self.local_settings.preserve_live_settings(settings);
-                    self.refresh_live_preferences();
+            SessionSelection::Exit | SessionSelection::StartFresh => {
+                match self.load_local_settings().await {
+                    Ok((settings, show_raw_agent_reasoning)) => {
+                        self.config.show_raw_agent_reasoning = show_raw_agent_reasoning;
+                        self.local_settings = self.local_settings.preserve_live_settings(settings);
+                        self.refresh_live_preferences();
+                    }
+                    Err(err) => {
+                        tracing::warn!(%err, "failed to reload preferences after closing the session picker")
+                    }
                 }
-                Err(err) => {
-                    tracing::warn!(%err, "failed to reload preferences after closing the session picker")
-                }
-            },
+            }
             SessionSelection::Fork(_) => {}
         }
 

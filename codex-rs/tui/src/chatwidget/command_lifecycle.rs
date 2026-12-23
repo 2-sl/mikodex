@@ -391,11 +391,11 @@ impl ChatWidget {
             self.transcript.active_cell = Some(Box::new(
                 new_active_exec_command(
                     id.clone(),
-                command,
-                parsed_cmd,
-                source,
-                /*interaction_input*/ None,
-                self.local_settings.tui.animations && self.local_settings.tui.effects.progress,
+                    command,
+                    parsed_cmd,
+                    source,
+                    /*interaction_input*/ None,
+                    self.local_settings.tui.animations && self.local_settings.tui.effects.progress,
                 )
                 .with_call_timestamp(&id, timestamp),
             ));
@@ -493,7 +493,7 @@ impl ChatWidget {
                 Some(exec_cell) if exec_cell.is_active() => {
                     ExecEndTarget::OrphanHistoryWhileActiveExec
                 }
-                None if cell.as_any().is::<McpToolCallCell>()
+                None if cell.as_any().is::<ActiveMcpCalls>()
                     || cell
                         .as_any()
                         .downcast_ref::<history_cell::ComputerActivityCell>()

@@ -9,7 +9,7 @@ use crate::app_server_session::AppServerSession;
 use crate::app_server_session::HistoryHydrationScope;
 use crate::git_action_directives::parse_assistant_markdown;
 use crate::history_cell::AgentMarkdownCell;
-use crate::history_cell::DelegatedMessageCell;
+use crate::history_cell::DeliveredPromptCell;
 use crate::history_cell::HistoryCell;
 use crate::history_cell::PlainHistoryCell;
 use crate::history_cell::ReasoningSummaryCell;
@@ -400,23 +400,9 @@ fn item_to_cells(
                 ));
             }
         }
-        ThreadItemPayload::FunctionCallOutput {
-            name,
-            namespace,
-            output,
-            ..
-        } => {
-            if let Some((source_thread_id, prompt)) =
-                crate::dynamic_tools::parse_delegated_tool_output(
-                    &name,
-                    namespace.as_deref(),
-                    &output,
-                )
-            {
-                cells.push(Arc::new(DelegatedMessageCell::new(
-                    &source_thread_id,
-                    prompt,
-                )));
+        ThreadItemPayload::FunctionCallOutput { .. } => {
+            if let Some(cell) = DeliveredPromptCell::from_tool_output(&item) {
+                cells.push(Arc::new(cell));
             }
         }
         ThreadItemPayload::Plan { text, .. } => {
@@ -470,6 +456,7 @@ mod mikodex_timestamp_tests {
             memory_citation: None,
             delivery: None,
             questions: None,
+            file_environment: None,
         };
         let tool = ThreadItemPayload::ContextCompaction { id: "tool".into() };
 

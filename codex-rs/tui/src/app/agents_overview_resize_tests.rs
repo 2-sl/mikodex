@@ -30,7 +30,9 @@ async fn mikodex_docked_details_drag_clamps_height_and_finishes_on_release() -> 
     set_terminal_size(&mut tui, Size::new(/*width*/ 120, /*height*/ 40));
     {
         let mut view = app.agents_overview.view_state.lock().unwrap();
-        view.details_divider_area = Some(Rect::new(/*x*/ 10, /*y*/ 20, /*width*/ 100, /*height*/ 1));
+        view.details_divider_area = Some(Rect::new(
+            /*x*/ 10, /*y*/ 20, /*width*/ 100, /*height*/ 1,
+        ));
         view.docked_details_height = Some(12);
         view.docked_area_height = 40;
     }
@@ -40,14 +42,24 @@ async fn mikodex_docked_details_drag_clamps_height_and_finishes_on_release() -> 
         mouse(MouseEventKind::Down(MouseButton::Left), 20),
     ));
     assert!(app.agents_overview.details_divider_drag.is_some());
-    assert!(app.agents_overview.view_state.lock().unwrap().docked_details_resizing);
+    assert!(
+        app.agents_overview
+            .view_state
+            .lock()
+            .unwrap()
+            .docked_details_resizing
+    );
 
     assert!(app.handle_agents_overview_details_mouse(
         &mut tui,
         mouse(MouseEventKind::Drag(MouseButton::Left), 0),
     ));
     pretty_assertions::assert_eq!(
-        app.agents_overview.view_state.lock().unwrap().docked_details_height,
+        app.agents_overview
+            .view_state
+            .lock()
+            .unwrap()
+            .docked_details_height,
         Some(27),
         "the list keeps at least twelve rows plus the divider",
     );
@@ -57,7 +69,11 @@ async fn mikodex_docked_details_drag_clamps_height_and_finishes_on_release() -> 
         mouse(MouseEventKind::Drag(MouseButton::Left), 39),
     ));
     pretty_assertions::assert_eq!(
-        app.agents_overview.view_state.lock().unwrap().docked_details_height,
+        app.agents_overview
+            .view_state
+            .lock()
+            .unwrap()
+            .docked_details_height,
         Some(8),
         "details keep their minimum height",
     );
@@ -66,7 +82,13 @@ async fn mikodex_docked_details_drag_clamps_height_and_finishes_on_release() -> 
         mouse(MouseEventKind::Up(MouseButton::Left), 39),
     ));
     assert!(app.agents_overview.details_divider_drag.is_none());
-    assert!(!app.agents_overview.view_state.lock().unwrap().docked_details_resizing);
+    assert!(
+        !app.agents_overview
+            .view_state
+            .lock()
+            .unwrap()
+            .docked_details_resizing
+    );
     Ok(())
 }
 
@@ -77,7 +99,9 @@ async fn mikodex_docked_details_drag_cancels_after_viewport_resize() -> anyhow::
     set_terminal_size(&mut tui, Size::new(/*width*/ 120, /*height*/ 40));
     {
         let mut view = app.agents_overview.view_state.lock().unwrap();
-        view.details_divider_area = Some(Rect::new(/*x*/ 10, /*y*/ 20, /*width*/ 100, /*height*/ 1));
+        view.details_divider_area = Some(Rect::new(
+            /*x*/ 10, /*y*/ 20, /*width*/ 100, /*height*/ 1,
+        ));
         view.docked_details_height = Some(12);
         view.docked_area_height = 40;
     }
@@ -100,6 +124,12 @@ async fn mikodex_docked_details_drag_cancels_after_viewport_resize() -> anyhow::
         mouse(MouseEventKind::Drag(MouseButton::Left), 18),
     ));
     assert!(app.agents_overview.details_divider_drag.is_none());
-    assert!(!app.agents_overview.view_state.lock().unwrap().docked_details_resizing);
+    assert!(
+        !app.agents_overview
+            .view_state
+            .lock()
+            .unwrap()
+            .docked_details_resizing
+    );
     Ok(())
 }

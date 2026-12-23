@@ -56,6 +56,32 @@ pub(crate) fn set_document_links(enabled: bool) {
     DOCUMENT_LINKS.set(enabled);
 }
 
+/// Use the source transcript's policy for the synchronous paint and its layout cache.
+pub(crate) fn with_document_links<T>(enabled: bool, render: impl FnOnce() -> T) -> T {
+    struct Restore(bool);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            set_document_links(self.0);
+        }
+    }
+
+    let previous = document_links_enabled();
+    if previous == enabled {
+        return render();
+    }
+    let _restore = Restore(previous);
+    set_document_links(enabled);
+    render()
+}
+
+pub(crate) fn hide_transcript_destination(destination: &str) -> bool {
+    if document_links_enabled() {
+        super::hide_reader_link_destination(destination)
+    } else {
+        super::hide_web_link_destination(destination)
+    }
+}
+
 thread_local! {
     static SHOW_LOCAL_PATHS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
@@ -73,14 +99,6 @@ pub(crate) fn with_visible_local_paths<T>(render: impl FnOnce() -> T) -> T {
         let _restore = Restore(show, show.replace(true));
         render()
     })
-}
-
-pub(crate) fn hide_transcript_destination(destination: &str) -> bool {
-    if document_links_enabled() {
-        super::hide_reader_link_destination(destination)
-    } else {
-        super::hide_web_link_destination(destination)
-    }
 }
 
 pub(crate) fn document_links_enabled() -> bool {

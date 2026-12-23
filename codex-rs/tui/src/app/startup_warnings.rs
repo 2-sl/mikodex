@@ -1,4 +1,4 @@
-//! Detect Linux NFS migration permission warnings and coalesce retained startup diagnostics.
+//! Coalesce retained startup diagnostics.
 
 use super::view_history::HistoryOutput;
 use super::*;
@@ -75,7 +75,7 @@ impl ThreadView {
 }
 
 #[cfg(target_os = "linux")]
-const NFS_MIGRATION_WARNING: &str = "Some Mikodex SQLite files on NFS have permissions other than 0600. Migration preserves these permissions and requires your confirmation. Before running `codex migrate-nfs-db`, stop Mikodex on every host that uses these databases.";
+const NFS_MIGRATION_WARNING: &str = "Some Mikodex SQLite files on NFS have permissions other than 0600. Migration preserves these permissions and requires your confirmation. Before running codex migrate-nfs-db, stop Mikodex on every host that uses these databases.";
 
 #[cfg(target_os = "linux")]
 pub(super) async fn warn_about_nfs_migration(

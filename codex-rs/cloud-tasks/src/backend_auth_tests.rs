@@ -123,7 +123,7 @@ async fn environment_discovery_refreshes_after_cloud_startup() {
         .current_dir(home.path())
         .env(SERVER, server.uri())
         .env("CODEX_HOME", home.path())
-                .env("MIKODEX_HOME", home.path())
+        .env("MIKODEX_HOME", home.path())
         .env(
             "CODEX_REFRESH_TOKEN_URL_OVERRIDE",
             format!("{}/token", server.uri()),

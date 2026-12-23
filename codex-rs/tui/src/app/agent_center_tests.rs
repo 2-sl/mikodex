@@ -680,7 +680,9 @@ async fn live_center_status_order_tracks_updates_while_filtered_and_pinned() {
     view.handle_key_event(KeyCode::Esc.into());
     assert_eq!(rendered_titles(&view), vec!["Charlie", "Alpha", "Bravo"]);
     // Update another working task while the empty Needs input tab is selected.
+    assert_eq!(app.agents_overview.view().revealed_threads.len(), 3);
     view.handle_key_event(KeyCode::Tab.into());
+    assert!(app.agents_overview.view().revealed_threads.is_empty());
     assert!(rendered_titles(&view).is_empty());
     threads[1].updated_at += 200;
     view = app.agents_overview_view(threads.clone(), /*selected_thread_id*/ None);
@@ -1224,7 +1226,10 @@ async fn mikodex_docked_center_routes_mouse_wheel_to_both_task_panels() -> anyho
         assert!(app.handle_agents_overview_details_mouse(&mut tui, details_wheel));
     }
     let details_bottom = render(&app);
-    assert!(details_bottom.contains("Activity detail 39"), "{details_bottom}");
+    assert!(
+        details_bottom.contains("Activity detail 39"),
+        "{details_bottom}"
+    );
 
     let details_wheel_up = MouseEvent {
         kind: ScrollUp,
@@ -1304,13 +1309,15 @@ async fn live_center_pages_full_task_rows_and_restores_the_first_heading() {
 
     // Resize in help, then page tasks before they have been painted at the new size.
     screen(&view, /*width*/ 40, /*height*/ 12);
+    let visible = || app.agents_overview.view().revealed_threads.clone();
+    let all = visible();
     view.handle_key_event(KeyCode::Char('?').into());
     screen(&view, /*width*/ 80, /*height*/ 16);
-    assert!(app.agents_overview.view().rendered_threads.is_empty());
+    assert_eq!(visible(), all);
     view.handle_key_event(KeyCode::Esc.into());
     view.handle_key_event(KeyCode::PageDown.into());
     assert_eq!(screen(&view, /*width*/ 80, /*height*/ 16), second_page);
-    // Only painted tasks subscribe, with the highlight first even in an unfocused dock.
+    // All revealed tasks stay subscribed, with the highlight first even in an unfocused dock.
     let other = crate::backend_id::BackendId::new();
     let owner = app.selected_backend_id();
     view.rows[0].backend_id = None;
@@ -1321,18 +1328,16 @@ async fn live_center_pages_full_task_rows_and_restores_the_first_heading() {
     }
     view.dock_focused = Some(false);
     screen(&view, /*width*/ 80, /*height*/ 16);
-    let visible = || app.agents_overview.view().rendered_threads.clone();
     assert_eq!(visible()[..2], [other.thread(ids[2]), owner.thread(ids[1])]);
     assert!(!visible().contains(&owner.thread(ids[4])));
+    let expected = visible();
+    assert_eq!(expected.len(), 28);
     let narrow = screen(&view, /*width*/ 36, /*height*/ 7);
-    assert_eq!(visible(), [other.thread(ids[2])]);
+    assert_eq!(visible(), expected);
     let row = painted_row(&narrow, "Paging task 3");
     assert!(view.scroll_mouse(MouseEvent { row, ..WHEEL_DOWN }));
-    screen(&view, /*width*/ 36, /*height*/ 7);
-    assert_eq!(visible(), [owner.thread(ids[3])]);
-    app.agents_overview.view().connection_notice = Some("Offline");
-    screen(&view, /*width*/ 80, /*height*/ 16);
-    assert!(visible().is_empty());
+    assert!(screen(&view, /*width*/ 36, /*height*/ 7).contains("Paging task 4"));
+    assert_eq!(visible(), expected);
 }
 
 #[tokio::test]
@@ -2157,9 +2162,8 @@ async fn workspace_navigation_preserves_the_draft_and_reading_position() -> Resu
         let buffer = tui.terminal.previous_buffer();
         let screen = buffer_text(buffer);
         assert_eq!(app.workspace_center_owns_input(), center_focused, "{label}");
-        let visible = (size == wide || center_focused).then_some(server.backend_id().thread(id));
-        let rows = app.agents_overview.view().rendered_threads.clone();
-        assert_eq!(rows, visible.as_slice(), "{label}");
+        let rows = app.agents_overview.view().revealed_threads.clone();
+        assert_eq!(rows, [server.backend_id().thread(id)], "{label}");
         if size == wide && wide_styles.len() < 2 {
             wide_styles.push([title, "All 1", "Keep this draft"].map(|text| {
                 let (row, prefix) = screen
@@ -2564,7 +2568,6 @@ async fn search_sort_tab_respects_configured_list_bindings_and_rename() {
             .effective_search_sort(),
         HistorySort::Updated
     );
-
 }
 
 #[tokio::test]
@@ -2587,17 +2590,25 @@ async fn mikodex_docked_agent_center_renders_latest_activity_details_once() {
         .map(|line| line.to_string())
         .collect::<Vec<_>>();
     assert!(activity_lines.iter().any(|line| line == "Latest activity"));
-    assert!(activity_lines
-        .iter()
-        .any(|line| line.contains("No activity details available.")));
+    assert!(
+        activity_lines
+            .iter()
+            .any(|line| line.contains("No activity details available."))
+    );
 
-    let area = Rect::new(/*x*/ 0, /*y*/ 0, /*width*/ 100, /*height*/ 80);
+    let area = Rect::new(
+        /*x*/ 0, /*y*/ 0, /*width*/ 100, /*height*/ 80,
+    );
     let mut buf = ratatui::buffer::Buffer::empty(area);
     view.render_docked(area, &mut buf);
     let rendered = buf
         .content
         .chunks(usize::from(area.width))
-        .map(|row| row.iter().map(ratatui::buffer::Cell::symbol).collect::<String>())
+        .map(|row| {
+            row.iter()
+                .map(ratatui::buffer::Cell::symbol)
+                .collect::<String>()
+        })
         .collect::<Vec<_>>()
         .join("\n");
     assert_eq!(rendered.matches("Task details").count(), 1, "{rendered}");
@@ -2612,7 +2623,9 @@ async fn mikodex_docked_agent_center_renders_latest_activity_details_once() {
 async fn mikodex_agent_center_header_has_a_gap_after_the_drag_grip() {
     let app = make_test_app().await;
     let view = app.agents_overview_view(Vec::new(), None);
-    let area = Rect::new(/*x*/ 0, /*y*/ 0, /*width*/ 100, /*height*/ 40);
+    let area = Rect::new(
+        /*x*/ 0, /*y*/ 0, /*width*/ 100, /*height*/ 40,
+    );
     let mut buffer = ratatui::buffer::Buffer::empty(area);
     view.render_docked(area, &mut buffer);
     buffer.set_string(1, 0, "\u{283f}", ratatui::style::Style::default());
@@ -2647,14 +2660,24 @@ async fn mikodex_narrow_agent_rows_hide_status_without_losing_task_title() {
         buffer
             .content
             .chunks(usize::from(width))
-            .map(|row| row.iter().map(ratatui::buffer::Cell::symbol).collect::<String>())
+            .map(|row| {
+                row.iter()
+                    .map(ratatui::buffer::Cell::symbol)
+                    .collect::<String>()
+            })
             .collect::<Vec<_>>()
             .join("\n")
     };
     let wide = render_docked(100);
     let narrow = render_docked(55);
-    let wide_task_row = wide.lines().find(|line| line.contains("Narrow layout task")).unwrap();
-    let narrow_task_row = narrow.lines().find(|line| line.contains("Narrow layout task")).unwrap();
+    let wide_task_row = wide
+        .lines()
+        .find(|line| line.contains("Narrow layout task"))
+        .unwrap();
+    let narrow_task_row = narrow
+        .lines()
+        .find(|line| line.contains("Narrow layout task"))
+        .unwrap();
     assert!(wide_task_row.contains("Ready"), "{wide_task_row}");
     assert!(!narrow_task_row.contains("Ready"), "{narrow_task_row}");
     let narrow_lines = narrow.lines().collect::<Vec<_>>();

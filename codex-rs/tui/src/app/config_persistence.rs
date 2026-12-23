@@ -6,12 +6,12 @@
 
 use super::resume_preparation::RuntimeOverrides;
 use super::*;
-use futures::TryFutureExt;
-#[cfg(test)]
-use codex_config::ConfigLayerSource;
 use crate::app_event::TuiPreference;
 use crate::legacy_core::config::edit::ConfigEdit;
 use crate::legacy_core::config::edit::ConfigEditsBuilder;
+#[cfg(test)]
+use codex_config::ConfigLayerSource;
+use futures::TryFutureExt;
 
 async fn build_config_on_runtime_worker(
     builder: ConfigBuilder,
@@ -2327,7 +2327,11 @@ impl App {
                 value: ((*memory_mib).clamp(1, 128) as i64).into(),
             },
             TuiPreference::AgentCommandCenterSidebar(enabled) => ConfigEdit::SetPath {
-                segments: vec!["tui".into(), "sidebar".into(), "agent_command_center".into()],
+                segments: vec![
+                    "tui".into(),
+                    "sidebar".into(),
+                    "agent_command_center".into(),
+                ],
                 value: (*enabled).into(),
             },
             TuiPreference::CommandListSidebar(enabled) => ConfigEdit::SetPath {

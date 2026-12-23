@@ -94,16 +94,12 @@ pub(super) fn activity_layout(
     bidi_layout: bool,
     shortcut: Option<ShortcutHint>,
 ) -> TextLayout {
-    let disclosure_timestamp = if !expanded
-        && matches!(
-            lines.disclosure,
-            Some(ActivityDisclosure::OutputLines(_))
-        )
-    {
-        take_trailing_timestamp(&mut lines.activity)
-    } else {
-        None
-    };
+    let disclosure_timestamp =
+        if !expanded && matches!(lines.disclosure, Some(ActivityDisclosure::OutputLines(_))) {
+            take_trailing_timestamp(&mut lines.activity)
+        } else {
+            None
+        };
     let has_details = !lines.activity.is_empty() && (expanded || lines.disclosure.is_some());
     let source_offset = (!lines.auxiliary.is_empty())
         .then(|| TextLayout::new(lines.activity.clone(), width).text().len());

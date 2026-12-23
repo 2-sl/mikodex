@@ -12,9 +12,7 @@ pub(super) fn draw_horizontal(buf: &mut Buffer, area: Rect, style: Style) {
         return;
     }
     for x in area.x..area.right() {
-        buf[(x, area.y)]
-            .set_symbol("\u{2500}")
-            .set_style(style);
+        buf[(x, area.y)].set_symbol("\u{2500}").set_style(style);
     }
 }
 

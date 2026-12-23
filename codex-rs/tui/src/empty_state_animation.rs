@@ -122,7 +122,12 @@ impl EmptyStateAnimation {
             return;
         }
         for &(index, dots, ink) in &self.painted {
-            paint(area.x + index % area.width, area.y + index / area.width, dots, ink);
+            paint(
+                area.x + index % area.width,
+                area.y + index / area.width,
+                dots,
+                ink,
+            );
         }
     }
 
@@ -294,8 +299,7 @@ impl EmptyStateAnimation {
         match mouse.kind {
             MouseEventKind::Down(MouseButton::Left) if inside => {
                 self.start_fresh();
-                self.spin_elapsed =
-                    Duration::from_secs_f64(sequence::SPIN_DURATION.as_secs_f64());
+                self.spin_elapsed = Duration::from_secs_f64(sequence::SPIN_DURATION.as_secs_f64());
                 self.opacity = sequence::STATIC_OPACITY;
                 self.static_mark = Some(true);
                 self.replaying = true;
@@ -522,7 +526,8 @@ impl EmptyStateAnimation {
                 let code = u32::from(glyph);
                 if (0x2800..=0x28ff).contains(&code) {
                     let index = (y - area.y) * area.width + (x - area.x);
-                    self.painted.push((index, (code - 0x2800) as u8, cell.style()));
+                    self.painted
+                        .push((index, (code - 0x2800) as u8, cell.style()));
                 }
             }
         }

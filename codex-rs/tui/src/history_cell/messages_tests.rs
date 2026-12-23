@@ -127,7 +127,7 @@ fn mixed_image_labels_preserve_existing_placeholders_without_duplicates() {
             Some(placeholder.to_string()),
         )],
         vec![PathBuf::from("one.png"), PathBuf::from("two.png")],
-        vec!["https://example.test/remote.png".to_string()],
+        vec![Arc::from("https://example.test/remote.png")],
     );
 
     insta::assert_snapshot!(ratatui::text::Text::from(cell.display_lines(/*width*/ 40)));
@@ -461,7 +461,6 @@ fn spoken_windows_relative_paths_keep_original_text_and_link_the_workspace_file(
     }));
     insta::assert_snapshot!(line.line.to_string(), @"• Updated src\\lib.rs:42");
 }
-
 
 #[test]
 fn mikodex_assistant_timestamp_fallback_preserves_existing_value() {

@@ -431,10 +431,10 @@ impl App {
         session_selection: SessionSelection,
         initial_permission_config: Option<Box<Config>>,
         feedback: codex_feedback::CodexFeedback,
+        tui_log_dir: PathBuf,
         is_first_run: bool,
         should_prompt_windows_sandbox_nux_at_startup: bool,
         app_server_target: AppServerTarget,
-        state_db: Option<StateDbHandle>,
         environment_manager: Arc<EnvironmentManager>,
         startup_elapsed_before_app: Duration,
         startup_bootstrap: Option<AppServerBootstrap>,
@@ -497,6 +497,7 @@ impl App {
         // Adopt actual launch ownership before constructing session-local preferences.
         startup_try!(tui.prepare_owned_screen(local_settings.tui.fullscreen_transcript));
         let mut local_settings = local_settings.for_tui(tui);
+        let mut gateway_notices_enabled = config.config_layer_stack.requirements().gateway_enrolled;
         let startup_started_at = Instant::now();
         if let SessionSelection::Resume(target) | SessionSelection::Fork(target) =
             &session_selection
@@ -1375,7 +1376,6 @@ See the Mikodex keymap documentation for supported actions and examples."
             realtime_call_client: Arc::default(),
             launch_cwd,
             runtime_working_directory_override: None,
-            state_db,
             cli_kv_overrides,
             harness_overrides,
             loader_overrides,
@@ -1396,6 +1396,7 @@ See the Mikodex keymap documentation for supported actions and examples."
             status_line_invalid_items_warned: status_line_invalid_items_warned.clone(),
             terminal_title_invalid_items_warned: terminal_title_invalid_items_warned.clone(),
             feedback: feedback.clone(),
+            tui_log_dir: Arc::new(tui_log_dir.into()),
             feedback_audience,
             environment_manager,
             app_server_target,
@@ -1432,7 +1433,6 @@ See the Mikodex keymap documentation for supported actions and examples."
             agents_overview,
             saved_openings,
             model_preview_load: None,
-            dynamic_panels: Box::default(),
             zoomed_thread: None,
             exact_sidebar_width: None,
             divider_drag: None,
@@ -1441,6 +1441,7 @@ See the Mikodex keymap documentation for supported actions and examples."
             custom_panel_layout_drag: None,
             panel_arrangement_drag: None,
             agents_overview_dock_resize: None,
+            dynamic_panels: Box::default(),
             passive_link_drag: None,
             sidebar_press: None,
             dynamic_tool_status_updates,
@@ -1510,7 +1511,7 @@ See the Mikodex keymap documentation for supported actions and examples."
         }
         if start_in_agents_overview {
             app.open_agents_overview(&app_server);
-        } else if !pending_startup_thread_start && initial_started_thread.is_none() {
+        } else {
             app.refresh_agents_overview_threads(&app_server);
         }
         if let Some(entry) = startup_hooks_browser {
@@ -1539,7 +1540,6 @@ See the Mikodex keymap documentation for supported actions and examples."
                     return shutdown_on_startup_error(app_server, &mut other_backends, err).await;
                 }
             }
-            app.refresh_agents_overview_threads(&app_server);
             app.remember_attached_host_project(&app_server);
             if view.is_interactive() && app.scrollback_side_chats_enabled() && resuming_thread {
                 app.refresh_saved_chats(&app_server, thread_id);
@@ -1621,8 +1621,7 @@ See the Mikodex keymap documentation for supported actions and examples."
         if let Err(err) = app.render_startup_frame(tui, &app_event_rx) {
             return shutdown_on_startup_error(app_server, &mut other_backends, err).await;
         }
-        let tui_events = tui.event_stream_with_input_gate();
-        tokio::pin!(tui_events);
+        let mut tui_events = tui.input_stream();
         tracing::info!(
             duration_ms = %(startup_elapsed_before_app + startup_started_at.elapsed()).as_millis(),
             bootstrap_ms = %bootstrap_ms,
@@ -1699,6 +1698,20 @@ See the Mikodex keymap documentation for supported actions and examples."
         let mut parked_side_completions = HashMap::<_, Vec<AppEvent>>::new();
         let mut previous_view = app.chat_widget.view_id().clone();
         let update_shutdown = CancellationToken::new();
+        let mut notice_owner = app.selected_backend_id();
+        let mut notice_poll_at = tokio::time::Instant::now() + Duration::from_secs(60);
+        let mut notice_fetch: Option<
+            futures::future::BoxFuture<
+                'static,
+                Result<codex_app_server_protocol::GetWorkspaceMessagesResponse>,
+            >,
+        > = Some(Box::pin(crate::gateway_organization_notice::read(
+            backends
+                .session_at(backends.registered_slot(notice_owner))
+                .request_handle(),
+        )));
+        let mut displayed_notice = None;
+
         let exit_reason_result = if let Some(exit_reason) = pre_loop_exit_reason {
             Ok(exit_reason)
         } else {
@@ -1732,6 +1745,29 @@ See the Mikodex keymap documentation for supported actions and examples."
                 let displayed_owner = app.selected_backend_id();
                 let displayed_session = backends.registered_slot(displayed_owner);
                 app.refresh_model_policy(backends.session_at(displayed_session));
+                if notice_owner != displayed_owner {
+                    notice_owner = displayed_owner;
+                    app.chat_widget
+                        .sync_gateway_organization_notice(/*notice*/ None);
+                    displayed_notice = None;
+                    gateway_notices_enabled = false;
+                    notice_fetch = Some(Box::pin(crate::gateway_organization_notice::read(
+                        backends.session_at(displayed_session).request_handle(),
+                    )));
+                }
+                if let Some(params) = app
+                    .chat_widget
+                    .sync_gateway_organization_notice(displayed_notice.as_mut())
+                {
+                    let handle = backends.session_at(displayed_session).request_handle();
+                    tokio::spawn(async move {
+                        if let Err(error) =
+                            crate::gateway_organization_notice::dismiss(handle, params).await
+                        {
+                            tracing::warn!(%error, "could not save announcement dismissal");
+                        }
+                    });
+                }
                 if let Some(events) = parked_side_completions.remove(&displayed_owner) {
                     for event in events {
                         app.app_event_tx.send(event);
@@ -1899,12 +1935,6 @@ See the Mikodex keymap documentation for supported actions and examples."
                             && has_pending_app_events
                         || (!waiting_for_initial_session_configured
                             && app.has_queued_startup_protected_request());
-                // Keep polling redraws while terminal input is temporarily gated.
-                let can_poll_tui_events = true;
-                let draw_only = app.defer_input_for_editor();
-                let terminal_input_allowed = !draw_only
-                    && app.can_read_terminal_after_thread_switch(tui, &app_event_rx)
-                    && (app.reconnect.offline || !block_terminal_input_for_pending_startup_events);
                 // An early scrollback frame can paint an empty composer before draft handoff.
                 if !block_terminal_input_for_pending_startup_events
                     && pending_startup_draft.is_none()
@@ -1939,6 +1969,7 @@ See the Mikodex keymap documentation for supported actions and examples."
                 if let Some(reporter) = &mut tui.terminal_resume {
                     reporter.update_from_app(&app, &mut std::io::stdout()).await;
                 }
+                let draw_only = app.defer_input_for_editor();
                 // Sample after queued work and event handlers have applied their state changes.
                 app.chat_widget
                     .recheck_statusline_input(backends.session_at(displayed_session))
@@ -1954,443 +1985,477 @@ See the Mikodex keymap documentation for supported actions and examples."
                     app.can_read_terminal_after_thread_switch(tui, &app_event_rx);
                 let thread_view = app.thread_views.current_mut();
                 let control = select! {
-                                    (key, result) = app.agents_overview.cloud_rows.next() => {
-                                        crate::boxed_future!(app.finish_cloud_row(tui, &mut backends, key, result)).await;
-                                        AppRunControl::Continue
-                                    }
-                                    // Leave the previous frame visible and let other app work run between batches.
-                                    Some(transition) = std::future::ready(app.pending_input_drain), if app.pending_input_drain.is_some() => {
-                                        app.finish_thread_input_drain(tui, transition);
-                                        AppRunControl::Continue
-                                    }
-                                    Some(()) = async {
-                                        tui.terminal_resume.as_mut()?.check_save().await
-                                    } => AppRunControl::Continue,
-                                    result = async {
-                                        match app.daemon_restart.as_mut() {
-                                            Some(task) => task.await,
-                                            None => std::future::pending().await,
-                                        }
-                                    }, if app.daemon_restart.is_some() => {
-                                        app.daemon_restart = None;
-                                        if let Err(err) = result.unwrap_or_else(|err| Err(err.into())) {
-                                            app.chat_widget.add_error_message(format!("Could not restart the background server: {err:#}"));
-                                        }
-                                        AppRunControl::Continue
-                                    }
-                                    Some(result) = futures::future::OptionFuture::from(cloud_discovery.as_mut()) => {
-                                        cloud_discovery = None;
-                                        if let Some(backend) = result {
-                                            let (client, config) = *backend;
-                                            app.register_discovered_cloud(&mut backends, client, config);
-                                        }
-                                        AppRunControl::Continue
-                                    }
-                                    Some(view) = futures::future::OptionFuture::from(cloud_environment_picker.as_mut()) => {
-                                        cloud_environment_picker = None;
-                                        app.chat_widget.replace_selection_view_if_present(
-                                            super::cloud_environments::LOADING_VIEW_ID, view,
-                                        );
-                                        AppRunControl::Continue
-                                    }
-                                    Some(event) = async {
-                                        if has_deferred_view_events {
-                                            Some(None)
-                                        } else {
-                                            app.saved_openings.next_event(&mut app_event_rx).await.map(Some)
-                                        }
-                                    } => {
-                                        // Pop only after this branch wins; older accepted work precedes the mailbox.
-                                        let Some(event) = app.pop_deferred_view_event().or(event) else { continue };
-                                        let Some(event) = app.accept_backend_completion(event) else { continue };
-                                        let Some(event) = app.route_thread_view_event(tui, backends.session_at(displayed_session), event) else { continue };
-                                        if matches!(&event, AppEvent::RemoteControl(_) | AppEvent::RemoteControlForBackend { .. } | AppEvent::RemoteControlFinished { .. }) {
-                                            super::remote_control::handle(&mut app, &backends, event);
-                                            if app.chat_widget.has_active_modal()
-                                                && let Err(err) = app.render_startup_frame(tui, &app_event_rx)
-                                            {
-                                                break Err(err);
-                                            }
-                                            continue;
-                                        }
-                                        let switch_backend = match &event {
-                                            AppEvent::ChooseCloudEnvironment => {
-                                                if let Some(source) = cloud_draft
-                                                    && app.chat_widget.no_modal_or_popup_active()
-                                                    && let AppServerRequestHandle::Cloud(handle) = backends.session_at(displayed_session).request_handle()
-                                                {
-                                                    app.chat_widget.show_selection_view(super::cloud_environments::loading_view());
-                                                    cloud_environment_picker = Some(Box::pin(async move {
-                                                        let environments = handle.list_saved_environments().await.map_err(|error| error.to_string());
-                                                        super::cloud_environments::cloud_environment_picker(environments, displayed_owner.thread(source))
-                                                    }));
-                                                }
-                                                continue;
-                                            }
-                                            AppEvent::StartCloudConversation { source, saved_environment }
-                                                if cloud_draft.map(|id| displayed_owner.thread(id)) == Some(*source) =>
-                                            {
-                                                Some((
-                                                    source.backend_id,
-                                                    NewBackendSession::ChangeCloudEnvironment {
-                                                        source: *source,
-                                                        environment: saved_environment.clone(),
-                                                    },
-                                                ))
-                                            }
-                                            AppEvent::StartCloudConversation { .. } => continue,
-                                            AppEvent::ChooseNewSessionCheckout { name } | AppEvent::NewSession { name }
-                                                if multi_backend => app.other_new_session_backend(&backends).await
-                                                    .map(|owner| (owner, NewBackendSession::Fresh { name: name.clone() })),
-                                            AppEvent::CycleNewConversationBackend => {
-                                                let Some(owner) = next_backend else { continue };
-                                                Some((owner, NewBackendSession::CarryDraft))
-                                            }
-                                            _ => None,
-                                        };
-                                        if let Some((owner, session)) = switch_backend {
-                                            if let Err(message) = Box::pin(app.start_new_session_on_other_backend(tui, &mut backends, owner, session)).await {
-                                                app.chat_widget.add_error_message(message);
-                                            }
-                                            continue;
-                                        }
-                                        if let AppEvent::FocusCloudTask(target) = event {
-                                            let result = crate::boxed_future!(app.focus_cloud(tui, &mut backends, &target, verify)).await;
-                                            app.chat_widget.resume_task_input();
-                                            let Err(AppRunControl::Exit(reason)) = result else { continue };
-                                            break Ok(reason);
-                                        }
-                                        if let AppEvent::ResumeBackendSession(target) = event {
-                                            let thread_id = target.thread_id;
-                                            let result = app.resume_backend_session(tui, &mut backends, target).await;
-                                            if app.finish_docked_task_opening(tui, thread_id)
-                                                && app.chat_widget.has_active_modal()
-                                                && let Err(err) = app.render_startup_frame(tui, &app_event_rx)
-                                            {
-                                                break Err(err);
-                                            }
-                                            match result {
-                                                Ok(AppRunControl::Continue) => continue,
-                                                Ok(AppRunControl::Exit(reason)) => break Ok(reason),
-                                                Err(error) => break Err(error),
-                                            }
-                                        }
-                                        let is_initial_session_header = matches!(
-                                            &event,
-                                            AppEvent::InsertHistoryCell(cell)
-                                                if cell.as_any().is::<history_cell::SessionInfoCell>()
-                                        );
-                                        let event_session = match &event {
-                                            AppEvent::SideCreated { backend_id, .. } if *backend_id != displayed_owner => {
-                                                parked_side_completions.entry(*backend_id).or_default().push(event);
-                                                continue;
-                                            }
-                                            AppEvent::DynamicToolThreadStarted { backend_id: Some(backend_id), .. }
-                                            | AppEvent::TaskToolsAvailable { backend_id, .. }
-                                            | AppEvent::OlderThreadHistoryLoaded { key: crate::backend_id::ThreadKey { backend_id, .. }, .. }
-                                            | AppEvent::UserVerificationFinished { backend_id, .. }
-                                            | AppEvent::ThreadTitleStarted { backend_id, .. }
-                                            | AppEvent::GeneratedThreadTitle { backend_id, .. }
-                                            | AppEvent::RecapStarted { backend_id, .. }
-                                            | AppEvent::RecapGenerated { backend_id, .. }
-                                            | AppEvent::SavedSideChatsLoaded { backend_id, .. }
-                                            | AppEvent::SidebarDocumentResolved { backend_id, .. }
-                                            | AppEvent::SidebarDocumentLoaded { backend_id, .. }
-                                            | AppEvent::SidebarFilesLoaded { backend_id, .. }
-                                            | AppEvent::SideChatArchived { backend_id, .. }
-                                            | AppEvent::StartupThreadStarted { backend_id, .. } => {
-                                                let Some(slot) = backends.slot(*backend_id) else { continue };
-                                                slot
-                                            }
-                                            _ => match app.voice_backend_for_event(&event) {
-                                                Some(owner) => {
-                                                    // A parked call's backend may have disconnected. Never send
-                                                    // its SDP, speech, or hangup through the displayed backend.
-                                                    let Some(session) = backends.slot(owner) else {
-                                                        continue;
-                                                    };
-                                                    session
-                                                }
-                                                None => displayed_session,
-                                            },
-                                        };
-                                        // A modal deferred behind a snapshot reset still needs its first frame
-                                        // and protected-input drain when replay completes.
-                                        // The discard confirmation needs a first frame even over Command Center.
-                                        let confirm_exit = matches!(event, AppEvent::ExitFromReconnect);
-                                        let had_visible_modal = app.chat_widget.has_active_modal()
-                                            && !app.awaiting_side_replay(tui);
-                                        match Box::pin(app.handle_event(tui, backends.session_at_mut(event_session), event)).await {
-                                            Ok(AppRunControl::Continue) => {
-                                                if is_initial_session_header {
-                                                    waiting_for_initial_session_header = false;
-                                                }
-                                                if (!had_visible_modal || confirm_exit)
-                                                    && app.chat_widget.has_active_modal()
-                                                    && let Err(err) = app.render_startup_frame(tui, &app_event_rx)
-                                                {
-                                                    break Err(err);
-                                                }
-                                                AppRunControl::Continue
-                                            }
-                                            Ok(AppRunControl::Exit(reason)) => AppRunControl::Exit(reason),
-                                            Err(err) if app.recover_transport_error(&err) => AppRunControl::Continue,
-                                            Err(err) => break Err(err),
-                                        }
-                                    }
-                                    // Pop inside the selected branch so a competing draw or key
-                                    // never consumes a queued event.
-                                    () = std::future::ready(()), if App::should_handle_active_thread_events(
-                                        waiting_for_initial_session_configured,
-                                        has_queued_thread_events
-                                    ) && !has_pending_app_events && !app.reconnect.offline => {
-                                        if let Some(event) = app.pop_active_thread_event()
-                                            && let Err(err) = app.handle_active_thread_event(tui, backends.session_at_mut(displayed_session), event).await
-                                        {
-                                            break Err(err);
-                                        }
-                                        AppRunControl::Continue
-                                    }
-                event = tui_events.next_event(draw_only || !terminal_input_allowed), if can_poll_tui_events => {
-                                        if let Some(crate::tui::TerminalInput::SelectMention) = event {
-                                            if app.overlay.is_none() {
-                                                app.chat_widget.complete_deferred_mention();
-                                            }
-                                            AppRunControl::Continue
-                                        } else if let Some(crate::tui::TerminalInput::Event(event)) = event {
-                                            let is_input = matches!(
-                                                &event,
-                                                TuiEvent::Key(key)
-                                                    if matches!(key.kind, KeyEventKind::Press | KeyEventKind::Repeat)
-                                            ) || matches!(&event, TuiEvent::Paste(_));
-                                            if is_input {
-                                                offer_recap = false;
-                                                app.chat_widget.cancel_year_recap_check();
-                                            }
-                                            if is_input
-                                                && !app.reconnect.offline
-                                                && pending_startup_draft.is_none()
-                                                && !waiting_for_initial_session_configured
-                                                && app_event_rx.is_empty()
-                                                && !app.startup_pending_protected_request
-                                                && !app.chat_widget.has_pending_protected_request()
-                                                && !app.has_queued_thread_events()
-                                                && !app.startup_events.iter().any(|event| {
-                                                    matches!(event, ThreadBufferedEvent::Request(_))
-                                                })
-                                            {
-                                                app.startup_protected_input_boundary = false;
-                                            }
-                                            // Keep terminal dispatch off the stack shared with side-thread transitions.
-                                            match Box::pin(app.handle_tui_event(tui, backends.session_at_mut(displayed_session), event)).await {
-                                                Ok(control) => control,
-                                                Err(err) if app.recover_transport_error(&err) => AppRunControl::Continue,
-                                            Err(err) => break Err(err),
-                                            }
-                                        } else {
-                                            // Hangup is not an intentional quit. Leave the record
-                                            // for a terminal that is saving this pane at shutdown.
-                                            tui.terminal_resume = None;
-                                            tracing::warn!("terminal input stream closed; shutting down active thread");
-                                            app.handle_exit_mode(backends.session_at_mut(displayed_session), ExitMode::ShutdownFirst).await
-                                        }
-                                    }
-                                    (owner, app_server_event) = backends.next_event(displayed_owner, paused_backend) => {
-                                        match app_server_event {
-                                            Some(event) if app.defer_side_startup_notification(&event) => {
-                                                backends.defer_side_startup(event);
-                                            }
-                                            Some(event) if owner != displayed_owner || !app.reconnect.offline => {
-                                                if matches!(&event.event, codex_app_server_client::AppServerEvent::Disconnected { .. }) {
-                                                    app.disconnect_backend(owner);
-                                                    app.cancel_dynamic_tools_for_backend(owner);
-                                                    app.cancel_agents_overview_refresh(owner);
-                                                }
-                                                if let Some(slot) = backends.slot(owner) {
-                                                    match event {
-                                                        crate::app_server_session::AppServerSessionEvent { event: codex_app_server_client::AppServerEvent::ServerRequest(request), .. }
-                                                            if owner != displayed_owner => {
-                                                            let session = backends.session_at(slot);
-                                                            let request = super::app_server_requests::BufferedServerRequest::new(*request, &session.request_handle());
-                                                            if let Some(settings) = backends.settings.get(&owner) {
-                                                                app.handle_server_request_event(session, request, Some(&settings.config)).await;
-                                                            } else {
-                                                                let _ = request.reply.reject(codex_app_server_protocol::JSONRPCErrorError {
-                                                                    code: -32000, message: "Source backend configuration unavailable".into(), data: None,
-                                                                }).await;
-                                                            }
-                                                        }
-                                                        event => {
-                                                            let session = backends.session_at(slot);
-                                                            app.handle_polled_backend_event(session, event).await;
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                            Some(_) => {}
-                                            None => {
-                                                app.disconnect_backend(owner);
-                                                app.cancel_dynamic_tools_for_backend(owner);
-                                                app.cancel_agents_overview_refresh(owner);
-                                                app.reset_agents_overview_discovery(owner);
-                                                if owner == displayed_owner {
-                                                    if app.reconnect.offline && app.pending_startup_thread_start {
-                                                        reconnect = None;
-                                                    } else if !app.pending_startup_thread_start {
-                                                        app.begin_reconnect();
-                                                    }
-                                                }
-                                                tracing::warn!("app-server event stream closed");
-                                            }
-                                        }
-                                        AppRunControl::Continue
-                                    }
-                                    result = async {
-                                        match thread_view.chat_widget.pending_cloud_status.as_mut() {
-                                            Some(crate::chatwidget::PendingCloudStatus::CheckingIdle(_, task)) => task.await.ok(),
-                                            _ => std::future::pending().await,
-                                        }
-                                    }, if !thread_view.chat_widget.thread_stream_disconnected && !has_pending_app_events => {
-                                        app.finish_cloud_idle_check(backends.session_at_mut(displayed_session), result).await;
-                                        AppRunControl::Continue
-                                    }
-                                    result = async {
-                                        match app.reconnect.cloud_resume.as_mut() {
-                                            Some(resume) => (&mut resume.task).await,
-                                            None => std::future::pending().await,
-                                        }
-                                    }, if app.reconnect.cloud_resume.is_some() && !has_pending_app_events => {
-                                        let Some(attempt) = app.reconnect.cloud_resume.take() else { continue };
-                                        let outcome = result.unwrap_or_else(|error| Err(error.into()));
-                                        match Box::pin(app.finish_cloud_resume(
-                                            tui,
-                                            backends.session_at_mut(displayed_session),
-                                            attempt,
-                                            outcome,
-                                        )).await {
-                                            Ok(control) => control,
-                                            Err(err) => break Err(err),
-                                        }
-                                    }
-                                    (reconnect_owner, result) = async { match reconnect.as_mut() { Some((owner, future)) => (*owner, future.await), None => std::future::pending().await } }, if reconnect.is_some() && !has_pending_app_events => {
-                                        reconnect = None;
-                                        match result {
-                                            Ok(connected) if reconnect_owner != displayed_owner => {
-                                                let _ = connected.session.shutdown().await;
-                                            }
-                                            Err(_) if reconnect_owner != displayed_owner => {}
-                                            Ok(connected) => {
-                                                if let Err(err) = Box::pin(app.finish_reconnect(tui, backends.session_at_mut(displayed_session), &mut app_event_rx, connected, CODEX_CLI_VERSION)).await {
-                                                    break Err(err);
-                                                }
-                                                backends.resume_events(displayed_owner);
-                                                waiting_for_initial_session_configured = app.pending_startup_thread_start;
-                                                if app.pending_startup_thread_start {
-                                                    let server = backends.session_at(displayed_session);
-                                                    let config = scoped.as_deref().unwrap_or(&app.config);
-                                                    launch_choices.persistent_available = server.persistent_available_for_new_chat(
-                                                        config,
-                                                        &launch_provider,
-                                                        launch_choices.model.as_deref(),
-                                                        /*catalog*/ None,
-                                                    );
-                                                    spawn_startup_thread_start(
-                                                        server,
-                                                        app.local_settings.clone(),
-                                                        config.clone(),
-                                                        launch_choices.clone(),
-                                                        app.app_event_tx.clone(),
-                                                        managed_worktree.clone(),
-                                                        app.backend_preference_context.clone(),
-                                                    );
-                                                }
-                                            }
-                                            Err(error) => {
-                                                if app.pending_startup_thread_start {
-                                                    app.pending_startup_thread_start = false;
-                                                    app.chat_widget.cancel_startup_submission();
-                                                    app.chat_widget
-                                                        .set_initial_user_message_submit_suppressed(
-                                                            /*suppressed*/ true,
-                                                        );
-                                                    if let Some(message) =
-                                                        app.chat_widget.initial_user_message.take()
-                                                    {
-                                                        app.chat_widget.restore_user_message_to_composer(message);
-                                                    }
-                                                }
-                                                app.reconnect_failed();
-                                                app.chat_widget.add_error_message(error.to_string());
-                                            }
-                                        }
-                                        AppRunControl::Continue
-                                    }
-                                    () = async {
-                                        match pending_resize {
-                                            Some((_, deadline)) => tokio::time::sleep_until(tokio::time::Instant::from_std(deadline)).await,
-                                            None => std::future::pending().await,
-                                        }
-                                    } => {
-                                        if let Some((expected, _)) = pending_resize.take()
-                                            && crate::terminal_size_telemetry::enabled(&app.config)
-                                        {
-                                            let actual = crate::terminal_size_telemetry::read_size();
-                                            if actual != expected {
-                                                pending_resize = Some((actual, Instant::now() + Duration::from_secs(/*secs*/ 15)));
+                    (key, result) = app.agents_overview.cloud_rows.next() => {
+                        crate::boxed_future!(app.finish_cloud_row(tui, &mut backends, key, result)).await;
+                        AppRunControl::Continue
+                    }
+                    _ = tokio::time::sleep_until(notice_poll_at), if gateway_notices_enabled
+                        && notice_fetch.is_none() && tui.is_terminal_focused() => {
+                        notice_fetch = Some(Box::pin(crate::gateway_organization_notice::read(backends.session_at(displayed_session).request_handle())));
+                        AppRunControl::Continue
+                    }
+                    response = async {
+                        match notice_fetch.as_mut() {
+                            Some(future) => future.await,
+                            None => std::future::pending().await,
+                        }
+                    }, if notice_fetch.is_some() => {
+                        notice_fetch = None;
+                        notice_poll_at = tokio::time::Instant::now() + Duration::from_secs(60);
+                        gateway_notices_enabled = match &response {
+                            Ok(response) => response.gateway.is_some(),
+                            Err(_) => gateway_notices_enabled || crate::gateway_organization_notice::is_gateway_response(&response),
+                        };
+                        if let Ok(response) = response {
+                            let pending = crate::gateway_organization_notice::pending(response);
+                            if pending.as_ref().map(|notice| &notice.params)
+                                != displayed_notice.as_ref().map(|notice| &notice.params) {
+                                displayed_notice = pending;
+                            }
+                        }
+                        AppRunControl::Continue
+                    }
+
+                    // Leave the previous frame visible and let other app work run between batches.
+                    Some(transition) = std::future::ready(app.pending_input_drain), if app.pending_input_drain.is_some() => {
+                        app.finish_thread_input_drain(tui, transition);
+                        AppRunControl::Continue
+                    }
+                    Some(()) = async {
+                        tui.terminal_resume.as_mut()?.check_save().await
+                    } => AppRunControl::Continue,
+                    result = async {
+                        match app.daemon_restart.as_mut() {
+                            Some(task) => task.await,
+                            None => std::future::pending().await,
+                        }
+                    }, if app.daemon_restart.is_some() => {
+                        app.daemon_restart = None;
+                        if let Err(err) = result.unwrap_or_else(|err| Err(err.into())) {
+                            app.chat_widget.add_error_message(format!("Could not restart the background server: {err:#}"));
+                        }
+                        AppRunControl::Continue
+                    }
+                    Some(result) = futures::future::OptionFuture::from(cloud_discovery.as_mut()) => {
+                        cloud_discovery = None;
+                        if let Some(backend) = result {
+                            let (client, config) = *backend;
+                            app.register_discovered_cloud(&mut backends, client, config);
+                        }
+                        AppRunControl::Continue
+                    }
+                    Some(view) = futures::future::OptionFuture::from(cloud_environment_picker.as_mut()) => {
+                        cloud_environment_picker = None;
+                        app.chat_widget.replace_selection_view_if_present(
+                            super::cloud_environments::LOADING_VIEW_ID, view,
+                        );
+                        AppRunControl::Continue
+                    }
+                    Some(event) = async {
+                        if has_deferred_view_events {
+                            Some(None)
+                        } else {
+                            app.saved_openings.next_event(&mut app_event_rx).await.map(Some)
+                        }
+                    } => {
+                        // Pop only after this branch wins; older accepted work precedes the mailbox.
+                        let Some(event) = app.pop_deferred_view_event().or(event) else { continue };
+                        let Some(event) = app.accept_backend_completion(event) else { continue };
+                        let Some(event) = app.route_thread_view_event(tui, backends.session_at(displayed_session), event) else { continue };
+                        if matches!(&event, AppEvent::RemoteControl(_) | AppEvent::RemoteControlForBackend { .. } | AppEvent::RemoteControlFinished { .. }) {
+                            super::remote_control::handle(&mut app, &backends, event);
+                            if app.chat_widget.has_active_modal()
+                                && let Err(err) = app.render_startup_frame(tui, &app_event_rx)
+                            {
+                                break Err(err);
+                            }
+                            continue;
+                        }
+                        let switch_backend = match &event {
+                            AppEvent::ChooseCloudEnvironment => {
+                                if let Some(source) = cloud_draft
+                                    && app.chat_widget.no_modal_or_popup_active()
+                                    && let AppServerRequestHandle::Cloud(handle) = backends.session_at(displayed_session).request_handle()
+                                {
+                                    app.chat_widget.show_selection_view(super::cloud_environments::loading_view());
+                                    cloud_environment_picker = Some(Box::pin(async move {
+                                        let environments = handle.list_saved_environments().await.map_err(|error| error.to_string());
+                                        super::cloud_environments::cloud_environment_picker(environments, displayed_owner.thread(source))
+                                    }));
+                                }
+                                continue;
+                            }
+                            AppEvent::StartCloudConversation { source, saved_environment }
+                                if cloud_draft.map(|id| displayed_owner.thread(id)) == Some(*source) =>
+                            {
+                                Some((
+                                    source.backend_id,
+                                    NewBackendSession::ChangeCloudEnvironment {
+                                        source: *source,
+                                        environment: saved_environment.clone(),
+                                    },
+                                ))
+                            }
+                            AppEvent::StartCloudConversation { .. } => continue,
+                            AppEvent::ChooseNewSessionCheckout { name } | AppEvent::NewSession { name }
+                                if multi_backend => app.other_new_session_backend(&backends).await
+                                    .map(|owner| (owner, NewBackendSession::Fresh { name: name.clone() })),
+                            AppEvent::CycleNewConversationBackend => {
+                                let Some(owner) = next_backend else { continue };
+                                Some((owner, NewBackendSession::CarryDraft))
+                            }
+                            _ => None,
+                        };
+                        if let Some((owner, session)) = switch_backend {
+                            if let Err(message) = Box::pin(app.start_new_session_on_other_backend(tui, &mut backends, owner, session)).await {
+                                app.chat_widget.add_error_message(message);
+                            }
+                            continue;
+                        }
+                        if let AppEvent::FocusCloudTask(target) = event {
+                            let result = crate::boxed_future!(app.focus_cloud(tui, &mut backends, &target, verify)).await;
+                            app.chat_widget.resume_task_input();
+                            let Err(AppRunControl::Exit(reason)) = result else { continue };
+                            break Ok(reason);
+                        }
+                        if let AppEvent::ResumeBackendSession(target) = event {
+                            let thread_id = target.thread_id;
+                            let result = app.resume_backend_session(tui, &mut backends, target).await;
+                            if app.finish_docked_task_opening(tui, thread_id)
+                                && app.chat_widget.has_active_modal()
+                                && let Err(err) = app.render_startup_frame(tui, &app_event_rx)
+                            {
+                                break Err(err);
+                            }
+                            match result {
+                                Ok(AppRunControl::Continue) => continue,
+                                Ok(AppRunControl::Exit(reason)) => break Ok(reason),
+                                Err(error) => break Err(error),
+                            }
+                        }
+                        let is_initial_session_header = matches!(
+                            &event,
+                            AppEvent::InsertHistoryCell(cell)
+                                if cell.as_any().is::<history_cell::SessionInfoCell>()
+                        );
+                        let event_session = match &event {
+                            AppEvent::SideCreated { backend_id, .. } if *backend_id != displayed_owner => {
+                                parked_side_completions.entry(*backend_id).or_default().push(event);
+                                continue;
+                            }
+                            AppEvent::DynamicToolThreadStarted { backend_id: Some(backend_id), .. }
+                            | AppEvent::TaskToolsAvailable { backend_id, .. }
+                            | AppEvent::OlderThreadHistoryLoaded { key: crate::backend_id::ThreadKey { backend_id, .. }, .. }
+                            | AppEvent::UserVerificationFinished { backend_id, .. }
+                            | AppEvent::ThreadTitleStarted { backend_id, .. }
+                            | AppEvent::GeneratedThreadTitle { backend_id, .. }
+                            | AppEvent::RecapStarted { backend_id, .. }
+                            | AppEvent::RecapGenerated { backend_id, .. }
+                            | AppEvent::SavedSideChatsLoaded { backend_id, .. }
+                            | AppEvent::SidebarDocumentResolved { backend_id, .. }
+                            | AppEvent::SidebarDocumentLoaded { backend_id, .. }
+                            | AppEvent::SidebarFilesLoaded { backend_id, .. }
+                            | AppEvent::SideChatArchived { backend_id, .. }
+                            | AppEvent::StartupThreadStarted { backend_id, .. } => {
+                                let Some(slot) = backends.slot(*backend_id) else { continue };
+                                slot
+                            }
+                            _ => match app.voice_backend_for_event(&event) {
+                                Some(owner) => {
+                                    // A parked call's backend may have disconnected. Never send
+                                    // its SDP, speech, or hangup through the displayed backend.
+                                    let Some(session) = backends.slot(owner) else {
+                                        continue;
+                                    };
+                                    session
+                                }
+                                None => displayed_session,
+                            },
+                        };
+                        // A modal deferred behind a snapshot reset still needs its first frame
+                        // and protected-input drain when replay completes.
+                        // The discard confirmation needs a first frame even over Command Center.
+                        let confirm_exit = matches!(event, AppEvent::ExitFromReconnect);
+                        let had_visible_modal = app.chat_widget.has_active_modal()
+                            && !app.awaiting_side_replay(tui);
+                        match Box::pin(app.handle_event(tui, backends.session_at_mut(event_session), event)).await {
+                            Ok(AppRunControl::Continue) => {
+                                if is_initial_session_header {
+                                    waiting_for_initial_session_header = false;
+                                }
+                                if (!had_visible_modal || confirm_exit)
+                                    && app.chat_widget.has_active_modal()
+                                    && let Err(err) = app.render_startup_frame(tui, &app_event_rx)
+                                {
+                                    break Err(err);
+                                }
+                                AppRunControl::Continue
+                            }
+                            Ok(AppRunControl::Exit(reason)) => AppRunControl::Exit(reason),
+                            Err(err) if app.recover_transport_error(&err) => AppRunControl::Continue,
+                            Err(err) => break Err(err),
+                        }
+                    }
+                    // Pop inside the selected branch so a competing draw or key
+                    // never consumes a queued event.
+                    () = std::future::ready(()), if App::should_handle_active_thread_events(
+                        waiting_for_initial_session_configured,
+                        has_queued_thread_events
+                    ) && !has_pending_app_events && !app.reconnect.offline => {
+                        if let Some(event) = app.pop_active_thread_event()
+                            && let Err(err) = app.handle_active_thread_event(tui, backends.session_at_mut(displayed_session), event).await
+                        {
+                            break Err(err);
+                        }
+                        AppRunControl::Continue
+                    }
+                    event = tui_events.next_event(draw_only), if can_read_terminal
+                        && (app.reconnect.offline || !block_terminal_input_for_pending_startup_events) => {
+                        if let Some(crate::tui::TerminalInput::SelectMention) = event {
+                            if app.overlay.is_none() {
+                                app.chat_widget.complete_deferred_mention();
+                            }
+                            AppRunControl::Continue
+                        } else if let Some(crate::tui::TerminalInput::Event(event)) = event {
+                            if matches!(&event, TuiEvent::FocusGained) {
+                                notice_poll_at = tokio::time::Instant::now();
+                            }
+                            let is_input = matches!(
+                                &event,
+                                TuiEvent::Key(key)
+                                    if matches!(key.kind, KeyEventKind::Press | KeyEventKind::Repeat)
+                            ) || matches!(&event, TuiEvent::Paste(_));
+                            if is_input {
+                                offer_recap = false;
+                                app.chat_widget.cancel_year_recap_check();
+                            }
+                            if is_input
+                                && !app.reconnect.offline
+                                && pending_startup_draft.is_none()
+                                && !waiting_for_initial_session_configured
+                                && app_event_rx.is_empty()
+                                && !app.startup_pending_protected_request
+                                && !app.chat_widget.has_pending_protected_request()
+                                && !app.has_queued_thread_events()
+                                && !app.startup_events.iter().any(|event| {
+                                    matches!(event, ThreadBufferedEvent::Request(_))
+                                })
+                            {
+                                app.startup_protected_input_boundary = false;
+                            }
+                            // Keep terminal dispatch off the stack shared with side-thread transitions.
+                            match Box::pin(app.handle_tui_event(tui, backends.session_at_mut(displayed_session), event)).await {
+                                Ok(control) => control,
+                                Err(err) if app.recover_transport_error(&err) => AppRunControl::Continue,
+                            Err(err) => break Err(err),
+                            }
+                        } else {
+                            // Hangup is not an intentional quit. Leave the record
+                            // for a terminal that is saving this pane at shutdown.
+                            tui.terminal_resume = None;
+                            tracing::warn!("terminal input stream closed; shutting down active thread");
+                            app.handle_exit_mode(backends.session_at_mut(displayed_session), ExitMode::ShutdownFirst).await
+                        }
+                    }
+                    (owner, app_server_event) = backends.next_event(displayed_owner, paused_backend) => {
+                        match app_server_event {
+                            Some(event) if app.defer_side_startup_notification(&event) => {
+                                backends.defer_side_startup(event);
+                            }
+                            Some(event) if owner != displayed_owner || !app.reconnect.offline => {
+                                if matches!(&event.event, codex_app_server_client::AppServerEvent::Disconnected { .. }) {
+                                    app.disconnect_backend(owner);
+                                    app.cancel_dynamic_tools_for_backend(owner);
+                                    app.cancel_agents_overview_refresh(owner);
+                                }
+                                if let Some(slot) = backends.slot(owner) {
+                                    match event {
+                                        crate::app_server_session::AppServerSessionEvent { event: codex_app_server_client::AppServerEvent::ServerRequest(request), .. }
+                                            if owner != displayed_owner => {
+                                            let session = backends.session_at(slot);
+                                            let request = super::app_server_requests::BufferedServerRequest::new(*request, &session.request_handle());
+                                            if let Some(settings) = backends.settings.get(&owner) {
+                                                app.handle_server_request_event(session, request, Some(&settings.config)).await;
                                             } else {
-                                                let tags = crate::terminal_size_telemetry::tags(actual);
-                                                if tags != settled_size_tags {
-                                                    crate::terminal_size_telemetry::record(&app.terminal_size_tags, &app.config, "resize", actual);
-                                                }
-                                                settled_size_tags = tags;
+                                                let _ = request.reply.reject(codex_app_server_protocol::JSONRPCErrorError {
+                                                    code: -32000, message: "Source backend configuration unavailable".into(), data: None,
+                                                }).await;
                                             }
                                         }
-                                        AppRunControl::Continue
-                                    }
-                                    () = async {
-                                        match rate_limit_poll_deadline {
-                                            Some(deadline) => {
-                                                tokio::time::sleep_until(tokio::time::Instant::from_std(deadline)).await;
-                                            }
-                                            None => std::future::pending().await,
+                                        event => {
+                                            let session = backends.session_at(slot);
+                                            app.handle_polled_backend_event(session, event).await;
                                         }
-                                    }, if backends.is_listening(displayed_owner) => {
-                                        app.refresh_rate_limits(backends.session_at(displayed_session), RateLimitRefreshOrigin::Periodic);
-                                        AppRunControl::Continue
                                     }
-                                    _ = cloud_inventory_poll.tick(), if cloud_owner.is_some() => {
-                                        if let Some(session) = cloud_owner.and_then(|owner| backends.session(owner))
-                                            && let AppServerRequestHandle::Cloud(handle) = session.request_handle()
-                                        {
-                                            app.poll_cloud_inventory(session, handle.has_attachment());
-                                        }
-                                        AppRunControl::Continue
+                                }
+                            }
+                            Some(_) => {}
+                            None => {
+                                app.disconnect_backend(owner);
+                                app.cancel_dynamic_tools_for_backend(owner);
+                                app.cancel_agents_overview_refresh(owner);
+                                app.reset_agents_overview_discovery(owner);
+                                if owner == displayed_owner {
+                                    if app.reconnect.offline && app.pending_startup_thread_start {
+                                        reconnect = None;
+                                    } else if !app.pending_startup_thread_start {
+                                        app.begin_reconnect();
                                     }
-                                    () = async {
-                                        match title_refresh {
-                                            Some(deadline) => {
-                                                tokio::time::sleep_until(tokio::time::Instant::from_std(deadline)).await;
-                                            }
-                                            None => std::future::pending().await,
-                                        }
-                                    } => {
-                                        app.chat_widget.refresh_goal_status_indicator_for_time_tick();
-                                        app.chat_widget.refresh_terminal_title();
-                                        AppRunControl::Continue
+                                }
+                                tracing::warn!("app-server event stream closed");
+                            }
+                        }
+                        AppRunControl::Continue
+                    }
+                    result = async {
+                        match thread_view.chat_widget.pending_cloud_status.as_mut() {
+                            Some(crate::chatwidget::PendingCloudStatus::CheckingIdle(_, task)) => task.await.ok(),
+                            _ => std::future::pending().await,
+                        }
+                    }, if !thread_view.chat_widget.thread_stream_disconnected && !has_pending_app_events => {
+                        app.finish_cloud_idle_check(backends.session_at_mut(displayed_session), result).await;
+                        AppRunControl::Continue
+                    }
+                    result = async {
+                        match app.reconnect.cloud_resume.as_mut() {
+                            Some(resume) => (&mut resume.task).await,
+                            None => std::future::pending().await,
+                        }
+                    }, if app.reconnect.cloud_resume.is_some() && !has_pending_app_events => {
+                        let Some(attempt) = app.reconnect.cloud_resume.take() else { continue };
+                        let outcome = result.unwrap_or_else(|error| Err(error.into()));
+                        match Box::pin(app.finish_cloud_resume(
+                            tui,
+                            backends.session_at_mut(displayed_session),
+                            attempt,
+                            outcome,
+                        )).await {
+                            Ok(control) => control,
+                            Err(err) => break Err(err),
+                        }
+                    }
+                    (reconnect_owner, result) = async { match reconnect.as_mut() { Some((owner, future)) => (*owner, future.await), None => std::future::pending().await } }, if reconnect.is_some() && !has_pending_app_events => {
+                        reconnect = None;
+                        match result {
+                            Ok(connected) if reconnect_owner != displayed_owner => {
+                                let _ = connected.session.shutdown().await;
+                            }
+                            Err(_) if reconnect_owner != displayed_owner => {}
+                            Ok(connected) => {
+                                if let Err(err) = Box::pin(app.finish_reconnect(tui, backends.session_at_mut(displayed_session), &mut app_event_rx, connected, CODEX_CLI_VERSION)).await {
+                                    break Err(err);
+                                }
+                                backends.resume_events(displayed_owner);
+                                // Reconnect retains the backend ID, so rediscover notices on the new connection.
+                                notice_fetch = Some(Box::pin(crate::gateway_organization_notice::read(
+                                    backends.session_at(displayed_session).request_handle(),
+                                )));
+                                waiting_for_initial_session_configured = app.pending_startup_thread_start;
+                                if app.pending_startup_thread_start {
+                                    let server = backends.session_at(displayed_session);
+                                    let config = scoped.as_deref().unwrap_or(&app.config);
+                                    launch_choices.persistent_available = server.persistent_available_for_new_chat(
+                                        config,
+                                        &launch_provider,
+                                        launch_choices.model.as_deref(),
+                                        /*catalog*/ None,
+                                    );
+                                    spawn_startup_thread_start(
+                                        server,
+                                        app.local_settings.clone(),
+                                        config.clone(),
+                                        launch_choices.clone(),
+                                        app.app_event_tx.clone(),
+                                        managed_worktree.clone(),
+                                        app.backend_preference_context.clone(),
+                                    );
+                                }
+                            }
+                            Err(error) => {
+                                if app.pending_startup_thread_start {
+                                    app.pending_startup_thread_start = false;
+                                    app.chat_widget.cancel_startup_submission();
+                                    app.chat_widget
+                                        .set_initial_user_message_submit_suppressed(
+                                            /*suppressed*/ true,
+                                        );
+                                    if let Some(message) =
+                                        app.chat_widget.initial_user_message.take()
+                                    {
+                                        app.chat_widget.restore_user_message_to_composer(message);
                                     }
-                                    () = async {
-                                        match thread_view.commit_animation.as_mut() {
-                                            Some(interval) => {
-                                                interval.tick().await;
-                                            }
-                                            None => std::future::pending().await,
-                                        }
-                                    }, if !has_pending_app_events => {
-                                        crate::session_log::log_commit_tick();
-                                        app.chat_widget.on_commit_tick();
-                                        AppRunControl::Continue
-                                    }
-                                };
+                                }
+                                app.reconnect_failed();
+                                app.chat_widget.add_error_message(error.to_string());
+                            }
+                        }
+                        AppRunControl::Continue
+                    }
+                    () = async {
+                        match pending_resize {
+                            Some((_, deadline)) => tokio::time::sleep_until(tokio::time::Instant::from_std(deadline)).await,
+                            None => std::future::pending().await,
+                        }
+                    } => {
+                        if let Some((expected, _)) = pending_resize.take()
+                            && crate::terminal_size_telemetry::enabled(&app.config)
+                        {
+                            let actual = crate::terminal_size_telemetry::read_size();
+                            if actual != expected {
+                                pending_resize = Some((actual, Instant::now() + Duration::from_secs(/*secs*/ 15)));
+                            } else {
+                                let tags = crate::terminal_size_telemetry::tags(actual);
+                                if tags != settled_size_tags {
+                                    crate::terminal_size_telemetry::record(&app.terminal_size_tags, &app.config, "resize", actual);
+                                }
+                                settled_size_tags = tags;
+                            }
+                        }
+                        AppRunControl::Continue
+                    }
+                    () = async {
+                        match rate_limit_poll_deadline {
+                            Some(deadline) => {
+                                tokio::time::sleep_until(tokio::time::Instant::from_std(deadline)).await;
+                            }
+                            None => std::future::pending().await,
+                        }
+                    }, if backends.is_listening(displayed_owner) => {
+                        app.refresh_rate_limits(backends.session_at(displayed_session), RateLimitRefreshOrigin::Periodic);
+                        AppRunControl::Continue
+                    }
+                    _ = cloud_inventory_poll.tick(), if cloud_owner.is_some() => {
+                        if let Some(session) = cloud_owner.and_then(|owner| backends.session(owner))
+                            && let AppServerRequestHandle::Cloud(handle) = session.request_handle()
+                        {
+                            app.poll_cloud_inventory(session, handle.has_attachment());
+                        }
+                        AppRunControl::Continue
+                    }
+                    () = async {
+                        match title_refresh {
+                            Some(deadline) => {
+                                tokio::time::sleep_until(tokio::time::Instant::from_std(deadline)).await;
+                            }
+                            None => std::future::pending().await,
+                        }
+                    } => {
+                        app.chat_widget.refresh_goal_status_indicator_for_time_tick();
+                        app.chat_widget.refresh_terminal_title();
+                        AppRunControl::Continue
+                    }
+                    () = async {
+                        match thread_view.commit_animation.as_mut() {
+                            Some(interval) => {
+                                interval.tick().await;
+                            }
+                            None => std::future::pending().await,
+                        }
+                    }, if !has_pending_app_events => {
+                        app.chat_widget.on_commit_tick();
+                        AppRunControl::Continue
+                    }
+                };
                 if App::should_stop_waiting_for_initial_session(
                     waiting_for_initial_session_configured,
                     app.root_thread_id(),
@@ -2451,7 +2516,6 @@ See the Mikodex keymap documentation for supported actions and examples."
         // Let the pending terminal poll unwind while the app server shuts down.
         tui.pause_events();
         update_shutdown.cancel();
-
         drop(cloud_discovery);
         app.chat_widget.cancel_image_paste();
         app.reconnect.cloud_resume = None;

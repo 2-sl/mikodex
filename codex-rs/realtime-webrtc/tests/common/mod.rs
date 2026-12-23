@@ -21,7 +21,11 @@ use std::time::UNIX_EPOCH;
 
 pub const BUILD_COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
 pub const WAIT: Duration = Duration::from_secs(/*secs*/ 10);
-const APP: &str = if cfg!(windows) { "mikodex.exe" } else { "codex" };
+const APP: &str = if cfg!(windows) {
+    "mikodex.exe"
+} else {
+    "codex"
+};
 const HELPER: &str = if cfg!(windows) {
     "codex-voice-host.exe"
 } else {
@@ -183,7 +187,7 @@ fn helper() -> Result<()> {
                         .map_err(anyhow::Error::msg)?,
                 }
             }
-            Message::ApplyAnswer { sdp } if stage == Stage::Answer => {
+            Message::ApplyAnswer { sdp, .. } if stage == Stage::Answer => {
                 ensure!(
                     sdp.into_sdp() == "synthetic-answer",
                     "unexpected fixture answer"

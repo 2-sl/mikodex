@@ -1337,13 +1337,15 @@ fn node_from_rects(panels: &[(PanelId, Rect)], depth: usize) -> Option<Node> {
 }
 
 fn group_extent(panels: &[(PanelId, Rect)], axis: Axis) -> u16 {
-    let (start, end) = panels.iter().fold((u16::MAX, 0), |(start, end), (_, area)| {
-        let (panel_start, panel_end) = match axis {
-            Axis::Columns => (area.x, area.right()),
-            Axis::Rows => (area.y, area.bottom()),
-        };
-        (start.min(panel_start), end.max(panel_end))
-    });
+    let (start, end) = panels
+        .iter()
+        .fold((u16::MAX, 0), |(start, end), (_, area)| {
+            let (panel_start, panel_end) = match axis {
+                Axis::Columns => (area.x, area.right()),
+                Axis::Rows => (area.y, area.bottom()),
+            };
+            (start.min(panel_start), end.max(panel_end))
+        });
     end.saturating_sub(start)
 }
 

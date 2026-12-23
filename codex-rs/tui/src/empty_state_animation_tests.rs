@@ -268,7 +268,6 @@ fn mikodex_background_only_keeps_logo_visible_and_composer_shaded() {
         let fill = crate::style::user_message_style().bg;
         insta::assert_snapshot!(format!("Logo {ink:?}, composer {fill:?}"), @"Logo {Rgb(210, 221, 235)}, composer Some(Rgb(201, 212, 225))");
     });
-
 }
 
 #[test]
@@ -276,7 +275,9 @@ fn mikodex_default_logo_keeps_color_when_osc_palette_is_unavailable() {
     terminal_palette::with_test_default_colors(
         None::<crate::terminal_probe::DefaultColors>,
         || {
-            let area = Rect::new(/*x*/ 0, /*y*/ 0, /*width*/ 80, /*height*/ 30);
+            let area = Rect::new(
+                /*x*/ 0, /*y*/ 0, /*width*/ 80, /*height*/ 30,
+            );
             let mut animation = EmptyStateAnimation::default();
             let mut buffer = Buffer::empty(area);
             animation.paint_default_logo(area, &mut buffer, 0.0, 1.0, false);
@@ -480,13 +481,12 @@ fn onboarding_keeps_full_color_after_budget_and_pause() {
             let start = Instant::now();
             let mut animation = EmptyStateAnimation::default();
             // At 2x density, 22 × 51 physical pixels per cell are 11 × 25.5 logical pixels.
-            animation.logo_renderer.window_size =
-                Some(crossterm::terminal::WindowSize {
-                    columns: 80,
-                    rows: 40,
-                    width: 880,
-                    height: 1020,
-                });
+            animation.logo_renderer.window_size = Some(crossterm::terminal::WindowSize {
+                columns: 80,
+                rows: 40,
+                width: 880,
+                height: 1020,
+            });
             animation.start_fresh();
             let mut buffer = Buffer::empty(area);
             animation.render_in_at(area, &mut buffer, Presentation::Animated, start);
@@ -597,9 +597,10 @@ fn mikodex_custom_background_keeps_rgb_when_default_background_probe_fails() {
     );
 
     assert!(
-        buffer.content.iter().any(|cell| {
-            cell.symbol() == "\u{28ff}" && matches!(cell.fg, Color::Rgb(_, _, _))
-        }),
+        buffer
+            .content
+            .iter()
+            .any(|cell| { cell.symbol() == "\u{28ff}" && matches!(cell.fg, Color::Rgb(_, _, _)) }),
         "custom background Braille glyphs should retain RGB when OSC default colors are unavailable"
     );
 }

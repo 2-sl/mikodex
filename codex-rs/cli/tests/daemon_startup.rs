@@ -10,6 +10,40 @@ use std::fs;
 use std::process::Command;
 use std::time::Duration;
 
+const LEGACY_RESUME_TOKEN: &str = "test-legacy-pane-token-0123456789";
+
+#[cfg(target_os = "linux")]
+fn check_terminal_resume_procfs(
+    pid: u32,
+    executable: &std::path::Path,
+    cwd: &std::path::Path,
+    token: &str,
+) -> Result<()> {
+    let proc = std::path::PathBuf::from(format!("/proc/{pid}"));
+    assert_eq!(fs::read_link(proc.join("exe"))?, executable.canonicalize()?);
+    assert_eq!(fs::read_link(proc.join("cwd"))?, cwd.canonicalize()?);
+    let environment = fs::read(proc.join("environ"))?;
+    // Check the full mask, including the first and last bytes of each value.
+    // A similarly named variable must survive the exact-key match.
+    for (key, value) in [
+        ("OSC7577_TOKEN", "*".repeat(token.len())),
+        (
+            "PROGRAM_RESUME_TOKEN",
+            "*".repeat(LEGACY_RESUME_TOKEN.len()),
+        ),
+        ("OSC7577_TOKEN_CONTROL", "unchanged".to_string()),
+    ] {
+        let expected = format!("{key}={value}");
+        ensure!(
+            environment
+                .split(|byte| *byte == 0)
+                .any(|entry| entry == expected.as_bytes()),
+            "unexpected procfs value for {key}"
+        );
+    }
+    Ok(())
+}
+
 #[tokio::test]
 #[cfg(unix)]
 async fn auto_daemon_start_attaches_to_shared_server() -> Result<()> {
@@ -111,7 +145,7 @@ async fn missing_resume_prints_the_migration_hint_once_before_the_error() -> Res
 }
 
 #[tokio::test]
-async fn database_recovery_prints_the_migration_hint_once_across_attempts() -> Result<()> {
+async fn database_recovery_prints_the_migration_hint_once_before_the_error() -> Result<()> {
     daemon_startup("db-recovery").await
 }
 
@@ -205,6 +239,9 @@ async fn bedrock_onboarding_starts_runtime_thread_with_running_daemon_credential
 }
 
 async fn daemon_startup(command: &str) -> Result<()> {
+    // The terminal matcher strips whitespace from the rendered model name.
+    const MODEL_LABEL: &str = "GPT-5.6Terra";
+
     #[cfg(windows)]
     let elevated = codex_app_server_daemon::is_elevated()?;
     #[cfg(not(windows))]
@@ -212,7 +249,8 @@ async fn daemon_startup(command: &str) -> Result<()> {
     let elevated_launch = command.starts_with("elevated");
     let custom_oss = command.starts_with("oss-custom-");
     let binary_name = if custom_oss { "codex" } else { "mikodex" };
-    let codex = codex_utils_cargo_bin::cargo_bin(binary_name)?.canonicalize()?;    let workspace = tempfile::tempdir()?;
+    let codex = codex_utils_cargo_bin::cargo_bin(binary_name)?.canonicalize()?;
+    let workspace = tempfile::tempdir()?;
     let workspace_path = workspace.path().canonicalize()?;
     #[cfg(unix)]
     let home = tempfile::Builder::new().tempdir_in("/tmp")?;
@@ -360,6 +398,7 @@ model_providers.local = {{ name = "local", base_url = "{}/v1", wire_api = "respo
     );
     env.insert("TERM".into(), "xterm-256color".into());
     env.remove("OSC7577_TOKEN");
+    env.remove("PROGRAM_RESUME_TOKEN");
     let token = "test-pane-token-0123456789";
     if matches!(command, "restore" | "resume") {
         env.retain(|key, _| {
@@ -368,6 +407,8 @@ model_providers.local = {{ name = "local", base_url = "{}/v1", wire_api = "respo
                 && !matches!(key.as_str(), "STY" | "SSH_TTY" | "SSH_CONNECTION")
         });
         env.insert("OSC7577_TOKEN".into(), token.into());
+        env.insert("PROGRAM_RESUME_TOKEN".into(), LEGACY_RESUME_TOKEN.into());
+        env.insert("OSC7577_TOKEN_CONTROL".into(), "unchanged".into());
     }
     let mut args = vec!["--no-alt-screen".to_string()];
     let mut steps: VecDeque<(&str, &[u8])> = VecDeque::new();
@@ -390,7 +431,11 @@ model_providers.local = {{ name = "local", base_url = "{}/v1", wire_api = "respo
         let managed = home
             .path()
             .join("packages/app-server-daemon/current/bin")
-            .join(if cfg!(windows) { "mikodex.exe" } else { "codex" });
+            .join(if cfg!(windows) {
+                "mikodex.exe"
+            } else {
+                "codex"
+            });
         fs::create_dir_all(home.path().join("packages/app-server-daemon/current/bin"))?;
         // Hard links change the executable's ctime and invalidate Rosetta's translation cache.
         #[cfg(unix)]
@@ -442,14 +487,13 @@ model_providers.local = {{ name = "local", base_url = "{}/v1", wire_api = "respo
             None
         };
         let expected = if command == "restore" {
-            "GPT-5.6-Terra"
+            MODEL_LABEL
         } else if matches!(command, "missing-resume" | "db-recovery") {
             if command == "db-recovery" {
                 let sqlite = codex_state::SqliteConfig::new_for_testing(
                     home.path().to_path_buf().try_into()?,
                 );
                 fs::write(sqlite.state_db_path(), b"not a SQLite database")?;
-                steps.push_back(("PressEntertocontinue.", b"\r"));
             }
             let missing_id = "00000000-0000-0000-0000-000000000001";
             args.extend(["-c", "log_dir=logs", "resume", missing_id].map(str::to_owned));
@@ -459,12 +503,12 @@ model_providers.local = {{ name = "local", base_url = "{}/v1", wire_api = "respo
             "Erroraddingdirectories:"
         } else if command == "start" {
             args.extend(["--search".into(), "--approve-for-me".into()]);
-            steps.push_back(("GPT-5.6-Terra", b"/status\r"));
+            steps.push_back((MODEL_LABEL, b"/status\r"));
             "Server:Localbackgroundserver"
         } else if command == "resume-fresh" {
             args.extend(["--sandbox", "read-only", "resume", "--approve-for-me", "--add-dir", ".", "--strict-config"].map(String::from));
             steps.push_back(("Nosessionsyet", b"\x1b"));
-            steps.push_back(("GPT-5.6-Terra", b"/status\r"));
+            steps.push_back((MODEL_LABEL, b"/status\r"));
             steps.push_back(("Sessionstatus", b"\x1b[C"));
             "Approveforme"
         } else if custom_oss {
@@ -477,12 +521,12 @@ model_providers.local = {{ name = "local", base_url = "{}/v1", wire_api = "respo
         } else if command == "agents-no-daemon" {
             args.extend(["agents".into(), "--no-daemon".into()]);
             steps.push_back(("Notasksyet", b"n"));
-            steps.push_back(("GPT-5.6-Terra", b"/daemon\r"));
+            steps.push_back((MODEL_LABEL, b"/daemon\r"));
             "Notconnectedtothelocalbackgroundserver"
         } else if command == "agents" {
             args.push("agents".into());
             steps.push_back(("Notasksyet", b"n"));
-            steps.push_back(("GPT-5.6-Terra", b"/daemon\r"));
+            steps.push_back((MODEL_LABEL, b"/daemon\r"));
             steps.push_back(("Restartbackgroundserver", b"\x1b[F\r"));
             "Restartbackgroundserver?"
         } else if trust_restart {
@@ -520,10 +564,10 @@ model_providers.local = {{ name = "local", base_url = "{}/v1", wire_api = "respo
                 args.push(action.into());
                 steps.push_back(("Nosessionsyet", b"\x1b"));
             }
-            steps.push_back(("GPT-5.6-Terra", b"\x14"));
+            steps.push_back((MODEL_LABEL, b"\x14"));
             "Runningasadministrator:sharedbackgroundserverdisabled."
         } else if command == "restrictive-job" {
-            steps.push_back(("GPT-5.6-Terra", b"\x14"));
+            steps.push_back((MODEL_LABEL, b"\x14"));
             "Runningwithoutthesharedbackgroundserver:thisWindowslauncher"
         } else if mismatch {
             args.extend(if disabling && !persisted {
@@ -541,7 +585,7 @@ model_providers.local = {{ name = "local", base_url = "{}/v1", wire_api = "respo
             if command == "mismatch-cancel" {
                 "--no-daemon"
             } else {
-                steps.push_back(("GPT-5.6-Terra", b"/status\r"));
+                steps.push_back((MODEL_LABEL, b"/status\r"));
                 if restart { "Server:Localbackgroundserver" } else { "Model:" }
             }
         } else if command == "bedrock-running" {
@@ -582,7 +626,7 @@ model_providers.local = {{ name = "local", base_url = "{}/v1", wire_api = "respo
             } else {
                 steps.push_back(("Nosessionsyet", b"\x1b"));
             }
-            steps.push_back(("GPT-5.6-Terra", b"\x14"));
+            steps.push_back((MODEL_LABEL, b"\x14"));
             if elevated {
                 "Runningasadministrator:sharedbackgroundserverdisabled."
             } else {
@@ -674,12 +718,6 @@ model_providers.local = {{ name = "local", base_url = "{}/v1", wire_api = "respo
                 if let Some((ready, input)) = steps.front()
                     && text.contains(ready)
                 {
-                    if command == "db-recovery" {
-                        ensure!(
-                            text.matches("-c/--configisdeprecatedforlog_dir.").count() == 1,
-                            "expected one hint before the recovery prompt: {text}"
-                        );
-                    }
                     if command == "agents-untrusted" && *ready == "Notasksyet" {
                         initial_agents_screen = screen.screen().contents();
                         if !initial_agents_screen.contains("n new") {
@@ -740,13 +778,9 @@ model_providers.local = {{ name = "local", base_url = "{}/v1", wire_api = "respo
                     output.clear();
                 } else if steps.is_empty() && text.contains(expected) {
                     if command == "db-recovery" {
-                        // The raw output starts over when we answer the recovery prompt.
-                        ensure!(
-                            !output.contains("-c/--config"),
-                            "repeated hint after recovery: {text}"
-                        );
+                        ensure!(home.path().join("db-backups").is_dir(), "expected a database backup");
                     }
-                    if matches!(command, "missing-resume" | "invalid-add-dir") {
+                    if matches!(command, "missing-resume" | "db-recovery" | "invalid-add-dir") {
                         let hint = "-c/--configisdeprecatedforlog_dir.";
                         ensure!(
                             text.matches(hint).count() == 1
@@ -825,7 +859,12 @@ model_providers.local = {{ name = "local", base_url = "{}/v1", wire_api = "respo
                                     let digest = sha2::Sha256::digest(format!("{body}:{token}"));
                                     ensure!(mac == format!("{digest:x}"), "invalid signature");
                                     let (owner, time) = body.split_once(":time=").context("missing time")?;
-                                    ensure!(owner.strip_prefix("pid=").context("missing PID")?.parse::<u32>()? > 0);
+                                    let pid = owner.strip_prefix("pid=").context("missing PID")?.parse::<u32>()?;
+                                    ensure!(pid > 0);
+                                    #[cfg(target_os = "linux")]
+                                    if action == restore {
+                                        check_terminal_resume_procfs(pid, &codex, &workspace_path, token)?;
+                                    }
                                     let (time, actual) = time.split_once(':').context("missing action")?;
                                     ensure!(chrono::Utc::now().timestamp().abs_diff(time.parse::<i64>()?) <= 60);
                                     ensure!(actual == action, "expected {action}, got {actual}");
